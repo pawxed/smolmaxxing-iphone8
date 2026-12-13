@@ -90,6 +90,24 @@ OpenAI-compatible API (for App Store clients such as Vanta or Pelican; add
 ./llama-server -m models/Bonsai-1.7B-Q1_0.gguf --host 0.0.0.0 --port 8080 --jinja -t 4 -c 2048
 ```
 
+`llama-server` defaults to every core and a large context/batch, which is slower
+than `smolchat` on the A11: always pass `-t 2` or `-t 4`, `-c 1024`..`-c 2048`
+and `-b 64 -ub 64`.
+
+Keep it running while you switch apps (roothide launchd daemon):
+
+```sh
+su
+sh service-roothide.sh install     # Bonsai on :8080, reads $JBROOT
+MODEL=/var/mobile/llama/models/mb-q2-h60-lut.gguf PORT=8090 sh service-roothide.sh install
+sh service-roothide.sh remove
+```
+
+Pager/extra environment goes in `/var/mobile/llama/server.env` (see
+`server.env.example`), one `KEY=VALUE` per line. With the daemon installed,
+clients on the phone can use `http://127.0.0.1:8080/v1` and the server is not
+suspended when you leave NewTerm.
+
 For the paged MoE models (Moon-Beam, Ling):
 
 ```sh
