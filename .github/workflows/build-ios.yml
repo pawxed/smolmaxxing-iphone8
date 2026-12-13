@@ -8,7 +8,7 @@ on:
 jobs:
   build:
     name: Cross-compile for iOS 16
-    runs-on: macos-14
+    runs-on: macos-15-intel
     steps:
       - name: Checkout
         uses: actions/checkout@v4
