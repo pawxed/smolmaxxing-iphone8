@@ -43,8 +43,8 @@ Pinned llama.cpp commit: `1945793e00c53f69eac0bfc89e37429a5503f12a`
    sh install-iphone8.sh
    ```
 
-   This copies `smolchat`, `llama-simple`, `tinyppl` to `/var/mobile/llama`,
-   signs them with `ent.xml` (`platform-application`,
+   This copies `smolchat`, `llama-simple`, `llama-server`, `tinyppl` to
+   `/var/mobile/llama`, signs them with `ent.xml` (`platform-application`,
    `com.apple.private.security.no-container`, `get-task-allow`) using `ldid`,
    and writes `run.sh`. Install `ldid` from Sileo first if it is missing.
 
@@ -81,6 +81,13 @@ Web chat (open `http://127.0.0.1:8080` in the phone's Safari):
 
 ```sh
 ./smolchat -m models/Bonsai-1.7B-Q1_0.gguf --no-think -t 4 --serve 8080
+```
+
+OpenAI-compatible API (for App Store clients such as Vanta or Pelican; add
+`--jinja` for tool calling):
+
+```sh
+./llama-server -m models/Bonsai-1.7B-Q1_0.gguf --host 0.0.0.0 --port 8080 --jinja -t 4 -c 2048
 ```
 
 For the paged MoE models (Moon-Beam, Ling):

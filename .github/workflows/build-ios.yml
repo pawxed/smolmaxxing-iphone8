@@ -26,7 +26,7 @@ jobs:
       - name: Package
         run: |
           mkdir -p out
-          cp bin/smolchat bin/llama-simple bin/tinyppl ent.xml install-iphone8.sh out/
+          cp bin/smolchat bin/llama-simple bin/llama-server bin/tinyppl ent.xml install-iphone8.sh out/
           tar -C out -czf smolmaxxing-iphone8-unsigned.tar.gz .
           ls -lh smolmaxxing-iphone8-unsigned.tar.gz out/
 
