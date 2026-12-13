@@ -1,0 +1,38 @@
+name: Build iPhone 8 (iOS 16 arm64) binaries
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Cross-compile for iOS 16
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Build smolmaxxing for iOS
+        run: |
+          chmod +x build-ios.sh install-iphone8.sh 2>/dev/null || true
+          ./build-ios.sh
+
+      - name: Package
+        run: |
+          mkdir -p out
+          cp bin/smolchat bin/llama-simple bin/tinyppl ent.xml install-iphone8.sh out/
+          tar -C out -czf smolmaxxing-iphone8-unsigned.tar.gz .
+          ls -lh smolmaxxing-iphone8-unsigned.tar.gz out/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smolmaxxing-iphone8
+          path: smolmaxxing-iphone8-unsigned.tar.gz
+          if-no-files-found: error
