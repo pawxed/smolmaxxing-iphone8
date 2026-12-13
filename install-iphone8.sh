@@ -7,14 +7,14 @@ DIR="${LLAMA_DIR:-/var/mobile/llama}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 mkdir -p "$DIR/models"
-for b in smolchat llama-simple llama-server tinyppl; do
+for b in smolchat llama-simple llama-server llama-bench tinyppl; do
 	cp "$HERE/$b" "$DIR/$b"
 	chmod 755 "$DIR/$b"
 done
 cp "$HERE/ent.xml" "$DIR/ent.xml"
 
 if command -v ldid >/dev/null 2>&1; then
-	for b in smolchat llama-simple llama-server tinyppl; do
+	for b in smolchat llama-simple llama-server llama-bench tinyppl; do
 		ldid -S"$DIR/ent.xml" "$DIR/$b"
 	done
 	echo "signed with $DIR/ent.xml"

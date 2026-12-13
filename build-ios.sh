@@ -57,7 +57,7 @@ cmake -S "$SRC" -B "$BUILD" \
   -DLLAMA_BUILD_EXAMPLES=ON \
   -DLLAMA_BUILD_COMMON=ON
 
-cmake --build "$BUILD" --target llama-simple llama-server -j "$JOBS"
+cmake --build "$BUILD" --target llama-simple llama-server llama-bench -j "$JOBS"
 
 mkdir -p "$BIN"
 CXXFLAGS=(-std=c++17 -O2 -DNDEBUG -arch arm64 -isysroot "$SDK" "-miphoneos-version-min=$MIN_IOS")
@@ -71,5 +71,6 @@ LIBS=("$BUILD/src/libllama.a" "$BUILD/ggml/src/libggml.a" "$BUILD/ggml/src/libgg
   "$HERE/tinyppl.cpp" "${LIBS[@]}" -o "$BIN/tinyppl"
 cp "$BUILD/bin/llama-simple" "$BIN/llama-simple"
 cp "$BUILD/bin/llama-server" "$BIN/llama-server"
+cp "$BUILD/bin/llama-bench" "$BIN/llama-bench"
 
 file "$BIN"/*
