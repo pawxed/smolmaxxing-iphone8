@@ -16,7 +16,7 @@
 - On device: installed in /var/mobile/llama, signed with ent.xml (platform-application, no-container, get-task-allow)
 - Measured by user: Bonsai-1.7B Q1_0 at 42.7 tok/s on the iPhone 8
 - Open: Ollama on the phone (started from a .sh) refuses native apps while Safari works; user rejects address/bind theories and wants the launcher .sh fixed; the .sh is not on this laptop
-- smolchat web UI (web.h) now has markdown rendering, text-file attachments and a /search endpoint (DuckDuckGo via curl) that prepends results as context; page JS tested with deno
+- smolchat web UI (web.h): markdown + tables + math ($...$), think bubble, text-file attachments, /search (DuckDuckGo then Wikipedia fallback), dark mode, copy buttons, transcript restore, jump-to-latest, growing textarea; page JS tested with deno (33 checks)
 
 ## Key decisions
 - Never compile on this i3 laptop (machine-ops); use GitHub Actions macos-15-intel
@@ -47,6 +47,7 @@
 - llama-server defaults (all cores, big ctx/batch) are much slower than smolchat with matching flags
 - Safari can only prove the static GET / handler; model requests go through the runner
 - Never run global pkill/killall of labwc/foot/swayidle on this laptop
+- edit tool can fail on literal think-tag strings in oldString; fall back to line-number sed or the write tool
 
 ## Next steps
 - Get the Ollama launcher .sh from the phone (cat it in NewTerm), patch OLLAMA_HOST=0.0.0.0:PORT + iOS-safe kill, retest
@@ -58,3 +59,4 @@
 - 2026-12-13: added roothide service script and ollama-fix.sh
 - 2026-12-14: Ollama-on-iPhone app-connect issue unresolved; no Ollama files exist on the laptop
 - 2026-12-14: web.h reworked (markdown, attachments, /search); CI run 49223580283 success; new signed bundle in dist/
+- 2026-12-14: UI overhaul (tables, math, dark mode, copy, restore, jump) + reasoning filter under --no-think; CI 49237191047 success; new signed bundle in dist/
