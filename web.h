@@ -21,6 +21,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <vector>
@@ -32,65 +33,140 @@ static const char WEB_PAGE[] = R"HTML(<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f4f3ef">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="smolchat">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>smolchat</title>
 <style>
+  :root {
+    --bg: #f4f3ef; --fg: #24231f; --card: #fff; --line: #dedcd4; --muted: #827f74;
+    --accent: #2f5d50; --on-accent: #fff; --chip: #e7e5dd; --soft: #eeede7;
+    --code-bg: #1f1e1c; --code-fg: #f4f3ef;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #171614; --fg: #ecebe5; --card: #222019; --line: #3b3832; --muted: #a39f93;
+      --accent: #7db7a2; --on-accent: #10241d; --chip: #2d2a24; --soft: #2a2721;
+      --code-bg: #0e0d0b; --code-fg: #ecebe5;
+    }
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; background: #f4f3ef; color: #24231f; font: 17px/1.45 -apple-system, Helvetica, Arial, sans-serif; }
-  header { position: fixed; top: 0; left: 0; right: 0; height: 52px; padding: 0 16px; background: #fff; border-bottom: 1px solid #dedcd4; display: flex; align-items: center; justify-content: space-between; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.45 -apple-system, Helvetica, Arial, sans-serif; }
+  header { position: fixed; top: 0; left: 0; right: 0; z-index: 3; height: 52px; padding: 0 16px; background: var(--card); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; }
   h1 { margin: 0; font-size: 18px; font-weight: 600; }
-  #log { max-width: 760px; margin: 0 auto; padding: 68px 16px 92px; }
+  #log { max-width: 760px; margin: 0 auto; padding: 68px 16px 120px; }
   .msg { margin: 0 0 12px; padding: 10px 14px; border-radius: 14px; white-space: pre-wrap; word-wrap: break-word; }
-  .user { margin-left: 15%; background: #2f5d50; color: #fff; }
-  .bot { margin-right: 15%; background: #fff; border: 1px solid #dedcd4; }
-  .bot.waiting { color: #827f74; }
-  .stats { margin: -6px 0 16px 4px; color: #827f74; font-size: 13px; }
-  footer { position: fixed; bottom: 0; left: 0; right: 0; padding: 12px 16px; background: #fff; border-top: 1px solid #dedcd4; }
-  form { display: flex; max-width: 728px; margin: 0 auto; }
-  input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; font-size: 17px; border: 1px solid #c9c6bb; border-radius: 10px; -webkit-appearance: none; }
-  button { height: 44px; padding: 0 18px; font-size: 16px; font-weight: 600; border: 0; border-radius: 10px; background: #2f5d50; color: #fff; -webkit-appearance: none; }
+  .user { margin-left: 15%; background: var(--accent); color: var(--on-accent); }
+  .bot { margin-right: 15%; background: var(--card); border: 1px solid var(--line); }
+  .bot.waiting { color: var(--muted); }
+  .stats { margin: -6px 0 16px 4px; color: var(--muted); font-size: 13px; }
+  footer { position: fixed; z-index: 3; bottom: 0; left: 0; right: 0; padding: 10px 16px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
+  form { display: flex; align-items: flex-end; max-width: 728px; margin: 0 auto; }
+  #box { flex: 1; min-width: 0; min-height: 44px; max-height: 140px; margin: 0; padding: 11px 12px; font: inherit; line-height: 1.3; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; -webkit-appearance: none; resize: none; overflow-y: auto; }
+  button { height: 44px; padding: 0 16px; font: inherit; font-size: 16px; font-weight: 600; border: 0; border-radius: 10px; background: var(--accent); color: var(--on-accent); -webkit-appearance: none; }
   form button { margin-left: 8px; }
-  #reset { background: transparent; color: #2f5d50; padding: 0 4px; }
+  #reset { background: transparent; color: var(--accent); padding: 0 4px; }
+  #attach, #search { margin-left: 0; margin-right: 8px; background: var(--chip); color: var(--fg); padding: 0 10px; }
   #chips { display: flex; flex-wrap: wrap; gap: 6px; max-width: 728px; margin: 0 auto 8px; }
-  .chip { background: #e7e5dd; border-radius: 8px; padding: 3px 4px 3px 8px; font-size: 13px; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+  .chip { background: var(--chip); border-radius: 8px; padding: 3px 4px 3px 8px; font-size: 13px; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
   .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chip button { height: auto; padding: 0 6px; background: transparent; color: #24231f; font-size: 15px; }
-  #attach, #search { margin-left: 0; margin-right: 8px; background: #e7e5dd; color: #24231f; padding: 0 12px; }
+  .chip button { height: auto; padding: 0 6px; background: transparent; color: var(--fg); font-size: 15px; }
+  #jump { position: fixed; right: 16px; z-index: 4; bottom: 96px; height: 36px; border-radius: 18px; background: var(--card); color: var(--fg); border: 1px solid var(--line); box-shadow: 0 2px 8px rgba(0,0,0,.2); font-size: 14px; padding: 0 14px; }
+  #toast { position: fixed; left: 50%; bottom: 100px; z-index: 5; transform: translateX(-50%); background: #24231f; color: #f4f3ef; padding: 8px 14px; border-radius: 18px; font-size: 14px; }
   .msg.bot { white-space: normal; }
-  .msg.bot details.think { margin: 0 0 8px; border-left: 3px solid #c9c6bb; padding-left: 10px; color: #5c594f; }
-  .msg.bot details.think summary { cursor: pointer; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #827f74; }
+  .msg.bot details.think { margin: 0 0 8px; border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); }
+  .msg.bot details.think summary { cursor: pointer; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
   .msg.bot .think-body { white-space: pre-wrap; font-size: 15px; margin-top: 6px; }
   .msg.bot p, .msg.bot li, .msg.bot blockquote { margin: 0 0 8px; white-space: pre-wrap; }
   .msg.bot p:last-child, .msg.bot ul:last-child, .msg.bot ol:last-child { margin-bottom: 0; }
   .msg.bot h3, .msg.bot h4, .msg.bot h5, .msg.bot h6 { margin: 10px 0 6px; line-height: 1.25; }
   .msg.bot h3 { font-size: 19px; } .msg.bot h4 { font-size: 17px; } .msg.bot h5, .msg.bot h6 { font-size: 16px; }
   .msg.bot ul, .msg.bot ol { margin: 0 0 8px; padding-left: 22px; }
-  .msg.bot blockquote { border-left: 3px solid #c9c6bb; padding-left: 10px; color: #5c594f; }
-  .msg.bot pre { background: #1f1e1c; color: #f4f3ef; border-radius: 10px; padding: 10px 12px; overflow-x: auto; margin: 0 0 8px; }
+  .msg.bot blockquote { border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); }
+  .msg.bot pre { position: relative; background: var(--code-bg); color: var(--code-fg); border-radius: 10px; padding: 10px 12px; overflow-x: auto; margin: 0 0 8px; }
   .msg.bot pre code { font: 13px/1.4 Menlo, Courier, monospace; white-space: pre; background: transparent; padding: 0; }
-  .msg.bot code { font: 13px Menlo, Courier, monospace; background: #eeede7; border-radius: 4px; padding: 1px 4px; }
-  .msg.bot a { color: #2f5d50; }
+  .msg.bot code { font: 13px Menlo, Courier, monospace; background: var(--soft); border-radius: 4px; padding: 1px 4px; }
+  .msg.bot a { color: var(--accent); }
+  .msg.bot hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+  .msg.bot .table-wrap { overflow-x: auto; margin: 0 0 8px; }
+  .msg.bot table { border-collapse: collapse; font-size: 15px; }
+  .msg.bot th, .msg.bot td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+  .msg.bot th { background: var(--soft); font-weight: 600; }
+  .msg.bot .math { font-family: "Times New Roman", Times, serif; font-size: 17px; white-space: normal; }
+  .msg.bot .math.block { display: block; text-align: center; margin: 8px 0; overflow-x: auto; }
+  .msg.bot .frac { display: inline-block; vertical-align: middle; text-align: center; }
+  .msg.bot .frac .num { display: block; padding: 0 3px; border-bottom: 1px solid currentColor; }
+  .msg.bot .frac .den { display: block; padding: 0 3px; }
+  .msg.bot .sqrt .rad { border-top: 1px solid currentColor; padding: 0 2px; }
+  .msg.bot sup, .msg.bot sub { font-size: 70%; line-height: 0; }
+  .msg.bot .actions { margin-top: 8px; display: flex; }
+  .msg.bot .actions button { height: 28px; padding: 0 10px; font-size: 13px; background: var(--chip); color: var(--fg); border-radius: 8px; margin: 0; }
+  .msg.bot pre .copy-code { position: absolute; top: 6px; right: 6px; height: 24px; padding: 0 8px; font-size: 12px; background: #3a3733; color: #f4f3ef; border-radius: 6px; margin: 0; }
+  .caret { display: inline-block; width: 8px; height: 17px; margin-left: 2px; vertical-align: -3px; background: var(--muted); animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
 </style>
 </head>
 <body>
 <header><h1>smolchat</h1><button id="reset" type="button">New chat</button></header>
 <div id="log"></div>
-<footer><div id="chips"></div><form id="form"><button id="attach" type="button" title="Attach text files" aria-label="Attach files">Attach</button><button id="search" type="button" title="Search the web" aria-label="Search">Search</button><input id="box" autocomplete="off" placeholder="Ask something" aria-label="Message"><input id="files" type="file" multiple hidden accept=".txt,.md,.markdown,.json,.csv,.tsv,.log,.xml,.yaml,.yml,.toml,.ini,.conf,.sh,.c,.h,.cpp,.hpp,.js,.ts,.jsx,.tsx,.py,.rb,.go,.rs,.java,.swift,.html,.css,.sql"><button id="send" type="submit">Send</button></form></footer>
+<button id="jump" type="button" hidden>Jump to latest</button>
+<footer>
+  <div id="chips"></div>
+  <form id="form">
+    <button id="attach" type="button" title="Attach text files">Attach</button>
+    <button id="search" type="button" title="Search the web">Search</button>
+    <textarea id="box" rows="1" placeholder="Ask something" aria-label="Message"></textarea>
+    <input id="files" type="file" multiple hidden accept=".txt,.md,.markdown,.json,.csv,.tsv,.log,.xml,.yaml,.yml,.toml,.ini,.conf,.sh,.c,.h,.cpp,.hpp,.js,.ts,.jsx,.tsx,.py,.rb,.go,.rs,.java,.swift,.html,.css,.sql">
+    <button id="send" type="submit">Send</button>
+  </form>
+</footer>
+<div id="toast" role="status" hidden></div>
 <script>
 var log = document.getElementById('log');
 var box = document.getElementById('box');
 var send = document.getElementById('send');
 var chips = document.getElementById('chips');
 var filesInput = document.getElementById('files');
+var jump = document.getElementById('jump');
+var toastEl = document.getElementById('toast');
+var footer = document.querySelector('footer');
 var pending = [];
 var searchCtx = null;
 var busy = false;
 var reader = null;
+var messages = [];
+var stick = true;
+var touch = 'ontouchstart' in window;
+var SAVE_KEY = 'smolchat.transcript.v1';
 
 function post(path, body) {
   return fetch(path, { method: 'POST', headers: { 'X-Smolchat': '1', 'Content-Type': 'text/plain' }, body: body || '' });
 }
-function bottom() { window.scrollTo(0, document.body.scrollHeight); }
+
+function atBottom() {
+  return window.innerHeight + window.pageYOffset >= document.documentElement.scrollHeight - 60;
+}
+function updateJump() {
+  stick = atBottom();
+  jump.hidden = stick;
+}
+function bottom(force) {
+  if (force || stick) {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+  }
+}
+function fit() {
+  var h = footer.offsetHeight;
+  log.style.paddingBottom = (h + 24) + 'px';
+  jump.style.bottom = (h + 12) + 'px';
+}
+window.addEventListener('scroll', updateJump);
+window.addEventListener('resize', fit);
+
 function add(cls, text) {
   var d = document.createElement('div');
   d.className = cls;
@@ -106,23 +182,28 @@ function esc(s) {
 }
 
 function inline(s) {
-  s = s.replace(/`([^`\n]+)`/g, function (_, c) { return '<code>' + c + '</code>'; });
+  var keep = [];
+  function hold(html) { keep.push(html); return '\u0001' + (keep.length - 1) + '\u0002'; }
+  s = s.replace(/`([^`\n]+)`/g, function (_, c) { return hold('<code>' + c + '</code>'); });
+  s = s.replace(/\$([^\s$](?:[^$\n]*?[^\s$])?)\$/g, function (_, m) { return hold('<span class="math">' + tex(m) + '</span>'); });
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
   s = s.replace(/\[([^\]\n]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
   s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+  s = s.replace(/\u0001(\d+)\u0002/g, function (_, n) { return keep[n]; });
   return s;
 }
 
 // Minimal markdown for streamed replies: fenced code, headings, lists,
-// blockquotes and paragraphs, with inline code/bold/italic/links.
+// blockquotes, rules and paragraphs, with inline code/bold/italic/links.
 function md(src) {
   var lines = esc(src.replace(/\r\n/g, '\n')).split('\n');
   var out = '';
   var i = 0;
-  function block(l) {
+  function block(l, nxt) {
     return /^```/.test(l) || /^(#{1,4})\s+/.test(l) || /^\s*[-*]\s+/.test(l) ||
-           /^\s*\d+[.)]\s+/.test(l) || /^&gt;\s?/.test(l);
+           /^\s*\d+[.)]\s+/.test(l) || /^&gt;\s?/.test(l) || /^\s*-{3,}\s*$/.test(l) ||
+           /^\s*\$\$/.test(l) || (/\|/.test(l) && nxt && isTableRule(nxt));
   }
   while (i < lines.length) {
     var line = lines[i];
@@ -140,6 +221,35 @@ function md(src) {
       var n = Math.min(h[1].length + 2, 6);
       out += '<h' + n + '>' + inline(h[2]) + '</h' + n + '>';
       i++; continue;
+    }
+    if (/^\s*-{3,}\s*$/.test(line)) {
+      out += '<hr>'; i++; continue;
+    }
+    if (/^\s*\$\$/.test(line)) {
+      var math = [line.replace(/^\s*\$\$/, '')];
+      i++;
+      while (i < lines.length && math[math.length - 1].indexOf('$$') < 0) {
+        math.push(lines[i]);
+        i++;
+      }
+      out += '<div class="math block">' + tex(math.join('\n').replace(/\$\$\s*$/, '')) + '</div>';
+      continue;
+    }
+    if (/\|/.test(line) && i + 1 < lines.length && isTableRule(lines[i + 1])) {
+      var head = tableCells(line);
+      i += 2;
+      out += '<div class="table-wrap"><table><thead><tr>';
+      for (var hc = 0; hc < head.length; hc++) { out += '<th>' + inline(head[hc]) + '</th>'; }
+      out += '</tr></thead><tbody>';
+      while (i < lines.length && /\|/.test(lines[i]) && !/^\s*$/.test(lines[i])) {
+        var row = tableCells(lines[i]);
+        out += '<tr>';
+        for (var rc = 0; rc < row.length; rc++) { out += '<td>' + inline(row[rc]) + '</td>'; }
+        out += '</tr>';
+        i++;
+      }
+      out += '</tbody></table></div>';
+      continue;
     }
     if (/^\s*[-*]\s+/.test(line)) {
       out += '<ul>';
@@ -160,18 +270,128 @@ function md(src) {
     }
     if (/^\s*$/.test(line)) { i++; continue; }
     var p = [];
-    while (i < lines.length && !/^\s*$/.test(lines[i]) && !block(lines[i])) { p.push(lines[i]); i++; }
+    while (i < lines.length && !/^\s*$/.test(lines[i]) && !block(lines[i], lines[i + 1])) { p.push(lines[i]); i++; }
     out += '<p>' + inline(p.join('\n')) + '</p>';
   }
   return out;
 }
 
+function isTableRule(l) {
+  return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
+}
+function tableCells(l) {
+  l = l.replace(/^\s*\|/, '').replace(/\|\s*$/, '');
+  var parts = l.split('|');
+  for (var i = 0; i < parts.length; i++) { parts[i] = parts[i].replace(/^\s+|\s+$/g, ''); }
+  return parts;
+}
+
+var MATH_SYMBOLS = {
+  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε',
+  zeta: 'ζ', eta: 'η', theta: 'θ', vartheta: 'ϑ', iota: 'ι', kappa: 'κ',
+  lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', varpi: 'ϖ', rho: 'ρ',
+  sigma: 'σ', varsigma: 'ς', tau: 'τ', upsilon: 'υ', phi: 'φ', varphi: 'ϕ',
+  chi: 'χ', psi: 'ψ', omega: 'ω',
+  Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π',
+  Sigma: 'Σ', Upsilon: 'Υ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
+  times: '×', cdot: '·', div: '÷', pm: '±', mp: '∓', le: '≤', leq: '≤',
+  ge: '≥', geq: '≥', ne: '≠', neq: '≠', approx: '≈', equiv: '≡', sim: '∼',
+  propto: '∝', infty: '∞', sum: '∑', prod: '∏', int: '∫', oint: '∮',
+  partial: '∂', nabla: '∇', forall: '∀', exists: '∃', in: '∈', notin: '∉',
+  subset: '⊂', subseteq: '⊆', supset: '⊃', supseteq: '⊇', cup: '∪', cap: '∩',
+  to: '→', rightarrow: '→', leftarrow: '←', Rightarrow: '⇒', Leftarrow: '⇐',
+  leftrightarrow: '↔', mapsto: '↦', ldots: '…', dots: '…', cdots: '⋯',
+  degree: '°', circ: '∘', angle: '∠', perp: '⊥', parallel: '∥',
+  therefore: '∴', because: '∵', lfloor: '⌊', rfloor: '⌋', lceil: '⌈',
+  rceil: '⌉', langle: '⟨', rangle: '⟩', sqrt: '√', star: '⋆', ast: '∗',
+  oplus: '⊕', otimes: '⊗', quad: ' ', qquad: '  ', space: ' '
+};
+
+function mathArg(s, i) {
+  while (i < s.length && s[i] === ' ') { i++; }
+  if (s[i] === '{') {
+    var depth = 0;
+    var start = i + 1;
+    for (; i < s.length; i++) {
+      if (s[i] === '{') { depth++; }
+      else if (s[i] === '}') { depth--; if (!depth) { return [s.slice(start, i), i + 1]; } }
+    }
+    return [s.slice(start), s.length];
+  }
+  return [s[i] || '', i + 1];
+}
+
+// A small TeX subset: greek letters and operators, sup/sub, fractions and roots.
+function tex(s) {
+  var out = '';
+  for (var i = 0; i < s.length; i++) {
+    var c = s[i];
+    if (c === '\\') {
+      var m = /^[a-zA-Z]+/.exec(s.slice(i + 1));
+      if (m) {
+        var name = m[0];
+        i += name.length;
+        if (name === 'frac') {
+          var a = mathArg(s, i + 1); i = a[1] - 1;
+          var b = mathArg(s, i + 1); i = b[1] - 1;
+          out += '<span class="frac"><span class="num">' + tex(a[0]) + '</span><span class="den">' + tex(b[0]) + '</span></span>';
+          continue;
+        }
+        if (name === 'sqrt') {
+          var r = mathArg(s, i + 1); i = r[1] - 1;
+          out += '<span class="sqrt">√<span class="rad">' + tex(r[0]) + '</span></span>';
+          continue;
+        }
+        if (name === 'text' || name === 'mathrm' || name === 'operatorname') {
+          var t = mathArg(s, i + 1); i = t[1] - 1;
+          out += t[0];
+          continue;
+        }
+        if (name === 'left' || name === 'right' || name === 'big' || name === 'Big' ||
+            name === 'bigl' || name === 'bigr' || name === 'displaystyle') {
+          continue;
+        }
+        out += MATH_SYMBOLS[name] || name;
+        continue;
+      }
+      var lit = s[++i] || '';
+      if (lit === ',' || lit === ';' || lit === ':' || lit === '!') { out += ' '; }
+      else { out += lit; }
+      continue;
+    }
+    if (c === '^' || c === '_') {
+      var g = mathArg(s, i + 1); i = g[1] - 1;
+      out += (c === '^' ? '<sup>' : '<sub>') + tex(g[0]) + (c === '^' ? '</sup>' : '</sub>');
+      continue;
+    }
+    if (c === '{') {
+      var gg = mathArg(s, i); i = gg[1] - 1;
+      out += tex(gg[0]);
+      continue;
+    }
+    if (c === '}') { continue; }
+    out += c;
+  }
+  return out;
+}
+
+function decorate(el) {
+  var pres = el.getElementsByTagName ? el.getElementsByTagName('pre') : [];
+  for (var i = 0; i < pres.length; i++) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'copy-code';
+    b.textContent = 'Copy';
+    pres[i].appendChild(b);
+  }
+}
+
 var lastRender = 0;
-function renderReply(el, text, force) {
+function renderReply(el, text, force, streaming) {
   var now = Date.now();
   if (!force && now - lastRender < 80) { return; }
   lastRender = now;
-  var open = text.indexOf(' thinking');
+  var open = text.indexOf('<think');
   var close = text.indexOf('</think>');
   var think = '';
   var answer = text;
@@ -184,11 +404,89 @@ function renderReply(el, text, force) {
   }
   var html = '';
   if (think.replace(/\s+/g, '')) {
-    html += '<details class="think"' + (close < 0 ? ' open' : '') + '><summary>Thinking</summary><div class="think-body">' + esc(think) + '</div></details>';
+    html += '<details class="think"' + (close < 0 ? ' open' : '') + '><summary>Thinking</summary><div class="think-body">' +
+            esc(think) + (streaming && close < 0 ? '<span class="caret"></span>' : '') + '</div></details>';
   }
-  html += md(answer);
-  el.innerHTML = html;
+  var ans = md(answer);
+  if (streaming && close >= 0 && answer) {
+    if (/<\/p>\s*$/.test(ans)) { ans = ans.replace(/<\/p>\s*$/, '<span class="caret"></span></p>'); }
+    else { ans += '<span class="caret"></span>'; }
+  }
+  el.innerHTML = html + ans;
+  decorate(el);
 }
+
+function toast(text) {
+  toastEl.textContent = text;
+  toastEl.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(function () { toastEl.hidden = true; }, 1400);
+}
+
+function legacyCopy(text) {
+  var ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.top = '-1000px';
+  document.body.appendChild(ta);
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  var ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) {}
+  document.body.removeChild(ta);
+  return ok;
+}
+
+function copyText(text) {
+  function done(ok) { toast(ok ? 'Copied' : 'Copy failed'); }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(legacyCopy(text)); });
+  } else {
+    done(legacyCopy(text));
+  }
+}
+
+function addMsg(role, text) {
+  var d = document.createElement('div');
+  d.className = 'msg ' + role;
+  if (role === 'bot') {
+    var body = document.createElement('div');
+    body.className = 'body';
+    var actions = document.createElement('div');
+    actions.className = 'actions';
+    var copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'copy-msg';
+    copy.textContent = 'Copy';
+    actions.appendChild(copy);
+    d.appendChild(body);
+    d.appendChild(actions);
+    d._body = body;
+    d._actions = actions;
+    d._raw = text || '';
+    if (text) { renderReply(body, text, true, false); actions.hidden = false; }
+    else { body.textContent = 'Thinking…'; d.className += ' waiting'; actions.hidden = true; }
+  } else {
+    d.textContent = text;
+  }
+  log.appendChild(d);
+  messages.push({ role: role, el: d });
+  bottom();
+  return d;
+}
+
+log.addEventListener('click', function (e) {
+  var t = e.target;
+  if (t.className === 'copy-msg') {
+    var msg = t;
+    while (msg && String(msg.className).indexOf('msg') !== 0) { msg = msg.parentNode; }
+    if (msg && msg._raw) { copyText(msg._raw); }
+  } else if (t.className === 'copy-code') {
+    var code = t.parentNode.getElementsByTagName('code');
+    if (code.length) { copyText(code[0].textContent); }
+  }
+});
 
 function drawChips() {
   chips.textContent = '';
@@ -222,8 +520,41 @@ function readFile(f) {
   r.readAsText(f);
 }
 
+function save() {
+  try {
+    var data = [];
+    for (var i = 0; i < messages.length; i++) {
+      var m = messages[i];
+      var text = m.role === 'user' ? m.el.textContent : m.el._raw;
+      if (text) { data.push({ role: m.role, text: text }); }
+    }
+    if (data.length > 120) { data = data.slice(data.length - 120); }
+    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+  } catch (e) {}
+}
+
+function restore() {
+  var raw = null;
+  try { raw = localStorage.getItem(SAVE_KEY); } catch (e) {}
+  if (!raw) { return; }
+  var data = null;
+  try { data = JSON.parse(raw); } catch (e) { return; }
+  if (!data || !data.length) { return; }
+  for (var i = 0; i < data.length; i++) {
+    addMsg(data[i].role === 'user' ? 'user' : 'bot', String(data[i].text));
+  }
+  add('stats', 'restored from an earlier visit - if the server restarted, the model no longer remembers it');
+  bottom(true);
+}
+
+function grow() {
+  box.style.height = 'auto';
+  box.style.height = Math.min(box.scrollHeight || 44, 140) + 'px';
+  fit();
+}
+
 function ask() {
-  if (busy) { if (reader) { reader.cancel(); } return; }
+  if (busy) { if (reader) { try { reader.cancel(); } catch (e) {} } return; }
   var text = box.value.replace(/^\s+|\s+$/g, '');
   if (!text && !pending.length && !searchCtx) { return; }
   var payload = '';
@@ -239,15 +570,21 @@ function ask() {
   if (pending.length) { shown = (shown ? shown + '\n' : '') + '[' + pending.map(function (f) { return f.name; }).join(', ') + ']'; }
   pending = []; searchCtx = null; drawChips();
   box.value = '';
-  add('msg user', shown);
-  var m = add('msg bot waiting', 'Thinking…');
+  grow();
+  addMsg('user', shown);
+  var m = addMsg('bot', '');
   var s = add('stats', '');
   var started = false;
   var lastReply = '';
   function show(t) {
     var i = t.indexOf('\x1e');
     var reply = i < 0 ? t : t.slice(0, i);
-    if (reply) { started = true; m.className = 'msg bot'; lastReply = reply; renderReply(m, reply, false); }
+    if (reply) {
+      if (!started) { started = true; m.className = 'msg bot'; }
+      lastReply = reply;
+      m._raw = reply;
+      renderReply(m._body, reply, false, i < 0);
+    }
     if (i >= 0) { s.textContent = t.slice(i + 1); }
     bottom();
   }
@@ -270,17 +607,28 @@ function ask() {
   }).catch(function (e) {
     s.textContent = 'Error: ' + e.message;
   }).then(function () {
-    if (started) { renderReply(m, lastReply, true); }
-    if (!started) { m.className = 'msg bot'; m.textContent = '(no reply)'; }
+    if (started) {
+      renderReply(m._body, lastReply, true, false);
+      m._actions.hidden = false;
+    } else {
+      m.className = 'msg bot';
+      m._body.textContent = '(no reply)';
+    }
     reader = null;
     setBusy(false);
+    save();
   });
 }
 
 document.getElementById('form').addEventListener('submit', function (e) { e.preventDefault(); ask(); });
 document.getElementById('reset').addEventListener('click', function () {
   if (busy) { return; }
-  post('/reset').then(function () { log.textContent = ''; box.focus(); });
+  post('/reset').then(function () {
+    log.textContent = '';
+    messages = [];
+    save();
+    updateJump();
+  });
 });
 document.getElementById('attach').addEventListener('click', function () { filesInput.click(); });
 filesInput.addEventListener('change', function () {
@@ -299,10 +647,20 @@ document.getElementById('search').addEventListener('click', function () {
     s.textContent = '';
     searchCtx = { query: q, text: t };
     drawChips();
-    box.focus();
+    if (!touch) { box.focus(); }
   }).catch(function (e) { s.textContent = 'Search error: ' + e.message; });
 });
-post('/reset');
+box.addEventListener('input', grow);
+box.addEventListener('keydown', function (e) {
+  if (e.key === 'Enter' && !e.shiftKey && !touch && !busy) { e.preventDefault(); ask(); }
+  if (e.key === 'Escape' && busy && reader) { try { reader.cancel(); } catch (err) {} }
+});
+jump.addEventListener('click', function () { stick = true; bottom(true); updateJump(); });
+
+restore();
+fit();
+grow();
+if (!touch) { box.focus(); }
 </script>
 </body>
 </html>
@@ -530,6 +888,62 @@ static void collect_json_strings(const std::string & json, const std::string & k
     }
 }
 
+static std::string strip_html(std::string s) {
+    std::string out;
+    bool tag = false;
+    for (size_t i = 0; i < s.size(); i++) {
+        const char c = s[i];
+        if (c == '<') { tag = true; continue; }
+        if (tag) { if (c == '>') tag = false; continue; }
+        out += c;
+    }
+    struct { const char * from; const char * to; } ents[] = {
+        { "&quot;", "\"" }, { "&#39;", "'" }, { "&amp;", "&" }, { "&lt;", "<" }, { "&gt;", ">" },
+    };
+    for (auto & e : ents) {
+        size_t pos = 0;
+        while ((pos = out.find(e.from, pos)) != std::string::npos) {
+            out.replace(pos, strlen(e.from), e.to);
+            pos += strlen(e.to);
+        }
+    }
+    return out;
+}
+
+// Fetch a URL with curl or wget. Returns the body (with stderr merged, so error
+// text shows up when the fetch fails) and sets err when it does not look like a
+// success.
+static std::string fetch_url(const std::string & url, std::string & err) {
+    std::vector<std::string> extra_dirs;
+    const char * jb = getenv("JBROOT");
+    if (jb && *jb) {
+        extra_dirs.push_back(std::string(jb) + "/usr/bin");
+    }
+    extra_dirs.push_back("/usr/bin");
+    extra_dirs.push_back("/usr/local/bin");
+    std::string out;
+    const std::string curl = which_tool("curl", extra_dirs);
+    if (!curl.empty()) {
+        out = run_capture(curl + " -sS -m 10 '" + url + "' 2>&1");
+    } else {
+        const std::string wget = which_tool("wget", extra_dirs);
+        if (!wget.empty()) {
+            out = run_capture(wget + " -q -T 10 -O - '" + url + "' 2>&1");
+        }
+    }
+    const size_t first = out.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) {
+        err = "no curl or wget found and no output - is there network access?";
+        return std::string();
+    }
+    if (out[first] != '{' && out[first] != '[') {
+        err = out.substr(first, std::min<size_t>(300, out.size() - first));
+        return std::string();
+    }
+    err.clear();
+    return out;
+}
+
 static void handle_connection(int fd, const turn_fn & turn, const std::function<void()> & reset) {
     const timeval timeout = { 15, 0 };
     const int one = 1;
@@ -572,43 +986,60 @@ static void handle_connection(int fd, const turn_fn & turn, const std::function<
         }
         const std::string url = "https://api.duckduckgo.com/?q=" + url_encode(q) +
                                 "&format=json&no_html=1&skip_disambig=1";
-        std::vector<std::string> extra_dirs;
-        const char * jb = getenv("JBROOT");
-        if (jb && *jb) {
-            extra_dirs.push_back(std::string(jb) + "/usr/bin");
-        }
-        extra_dirs.push_back("/usr/bin");
-        extra_dirs.push_back("/usr/local/bin");
-        std::string out;
-        const std::string curl = which_tool("curl", extra_dirs);
-        if (!curl.empty()) {
-            out = run_capture(curl + " -sS -m 10 '" + url + "' 2>&1");
-        } else {
-            const std::string wget = which_tool("wget", extra_dirs);
-            if (!wget.empty()) {
-                out = run_capture(wget + " -q -T 10 -O - '" + url + "' 2>&1");
+        std::string errors;
+        std::string engine;
+        std::string text;
+
+        // 1. DuckDuckGo instant answers.
+        {
+            std::string err;
+            const std::string json = fetch_url(url, err);
+            if (!err.empty()) {
+                errors += "duckduckgo: " + err + "\n";
+            } else {
+                std::vector<std::string> items;
+                collect_json_strings(json, "AbstractText", items, 1, 900);
+                collect_json_strings(json, "Text", items, 6, 500);
+                for (size_t i = 0; i < items.size(); i++) {
+                    text += "- " + items[i] + "\n";
+                }
+                if (!text.empty()) {
+                    engine = "duckduckgo";
+                }
             }
         }
-        const size_t first = out.find_first_not_of(" \t\r\n");
-        if (first == std::string::npos || out[first] != '{') {
-            std::string msg = first == std::string::npos
-                ? "no curl or wget found and no output - is there network access?"
-                : out.substr(first, std::min<size_t>(300, out.size() - first));
-            respond_text(fd, "502 Bad Gateway", "search failed: " + msg + "\n");
+
+        // 2. Wikipedia search API.
+        if (text.empty()) {
+            const std::string wiki = "https://en.wikipedia.org/w/api.php?action=query&list=search"
+                                     "&format=json&utf8=1&srlimit=6&srsearch=" + url_encode(q);
+            std::string err;
+            const std::string json = fetch_url(wiki, err);
+            if (!err.empty()) {
+                errors += "wikipedia: " + err + "\n";
+            } else {
+                std::vector<std::string> titles, snippets;
+                collect_json_strings(json, "title", titles, 6, 120);
+                collect_json_strings(json, "snippet", snippets, 6, 400);
+                for (size_t i = 0; i < titles.size(); i++) {
+                    text += "- " + titles[i];
+                    if (i < snippets.size()) {
+                        text += ": " + strip_html(snippets[i]);
+                    }
+                    text += "\n";
+                }
+                if (!text.empty()) {
+                    engine = "wikipedia";
+                }
+            }
+        }
+
+        if (text.empty()) {
+            respond_text(fd, "502 Bad Gateway",
+                         "search failed:\n" + (errors.empty() ? std::string("(no results)\n") : errors));
             return;
         }
-        const std::string json = out;
-        std::vector<std::string> items;
-        collect_json_strings(json, "AbstractText", items, 1, 900);
-        collect_json_strings(json, "Text", items, 6, 500);
-        std::string text;
-        for (size_t i = 0; i < items.size(); i++) {
-            text += "- " + items[i] + "\n";
-        }
-        if (text.empty()) {
-            text = "(no results)\n";
-        }
-        respond_text(fd, "200 OK", text);
+        respond_text(fd, "200 OK", "[" + engine + "]\n" + text);
         return;
     }
     if (req.body.empty()) {

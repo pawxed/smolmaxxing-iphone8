@@ -50,6 +50,87 @@ struct message {
 
 static const char * const EMPTY_THINK = "<think>\n\n</think>\n\n";
 
+// Drops reasoning from the token stream when --no-think is set, in case the
+// model reasons anyway. Handles tags split across tokens, and a template that
+// already opened the block (so only the closing tag appears).
+struct think_filter {
+    bool in_think  = false;
+    bool seen_open = false;
+    bool emitted   = false;
+    std::string pending;
+    std::string visible;
+
+    bool feed(const char * p, size_t n, const piece_fn & out) {
+        pending.append(p, n);
+        return drain(out, false);
+    }
+    bool finish(const piece_fn & out) {
+        return drain(out, true);
+    }
+
+private:
+    static const std::string & open_tag()  { static const std::string t = std::string("<") + "think" + ">";  return t; }
+    static const std::string & close_tag() { static const std::string t = std::string("<") + "/think" + ">"; return t; }
+
+    static size_t partial_suffix(const std::string & buf, const std::string & tag) {
+        const size_t max = std::min(buf.size(), tag.size() - 1);
+        for (size_t k = max; k > 0; k--) {
+            if (buf.compare(buf.size() - k, k, tag, 0, k) == 0) {
+                return k;
+            }
+        }
+        return 0;
+    }
+    bool forward(const std::string & s, const piece_fn & out) {
+        if (s.empty()) {
+            return true;
+        }
+        visible += s;
+        emitted = true;
+        return out(s.data(), s.size());
+    }
+    bool drain(const piece_fn & out, bool end) {
+        while (!pending.empty()) {
+            if (!in_think) {
+                const size_t io = pending.find(open_tag());
+                const size_t ic = pending.find(close_tag());
+                // the template opened the block, so reasoning came before any tag
+                if (ic != std::string::npos && !seen_open && !emitted &&
+                    (io == std::string::npos || ic < io)) {
+                    pending.erase(0, ic + close_tag().size());
+                    continue;
+                }
+                if (io != std::string::npos) {
+                    if (!forward(pending.substr(0, io), out)) {
+                        return false;
+                    }
+                    pending.erase(0, io + open_tag().size());
+                    in_think  = true;
+                    seen_open = true;
+                    continue;
+                }
+                const size_t keep = end ? 0 : partial_suffix(pending, open_tag());
+                const std::string text = pending.substr(0, pending.size() - keep);
+                if (!forward(text, out)) {
+                    return false;
+                }
+                pending.erase(0, pending.size() - keep);
+                return true;
+            }
+            const size_t ic = pending.find(close_tag());
+            if (ic != std::string::npos) {
+                pending.erase(0, ic + close_tag().size());
+                in_think = false;
+                continue;
+            }
+            const size_t keep = end ? 0 : partial_suffix(pending, close_tag());
+            pending.erase(0, pending.size() - keep);
+            return true;
+        }
+        return true;
+    }
+};
+
 static void usage(const char * name) {
     printf("usage: %s -m model.gguf [options]\n"
            "  -t N                threads (default 2)\n"
@@ -370,6 +451,11 @@ int main(int argc, char ** argv) {
         smpl.reset();
 
         std::string response;
+        think_filter think;
+        // with --no-think, hide reasoning from the user even if the model emits it
+        const piece_fn visible_emit = o.no_think
+            ? piece_fn([&](const char * p, size_t n) { return think.feed(p, n, emit); })
+            : emit;
         int n_generated = 0;
         int64_t t_sample = 0, t_decode = 0;
         const char * stop = "";
@@ -385,7 +471,7 @@ int main(int argc, char ** argv) {
             n_generated++;
             if (n > 0) {
                 response.append(buf, n);
-                if (!emit(buf, n)) {
+                if (!visible_emit(buf, n)) {
                     stop = ", stopped";
                     break;
                 }
@@ -408,6 +494,9 @@ int main(int argc, char ** argv) {
             }
             evaluated.push_back(id);
         }
+        if (o.no_think && std::strcmp(stop, ", stopped") != 0) {
+            think.finish(emit);
+        }
         const int64_t t_end = llama_time_us();
 
         const double s_prompt = (t_prompt - t_start) / 1e6;
@@ -426,7 +515,8 @@ int main(int argc, char ** argv) {
         }
 
         // keep the empty reasoning block in the history so the next turn's tokens line up
-        history.push_back({ "assistant", (o.no_think ? std::string(EMPTY_THINK) : std::string()) + response });
+        const std::string reply = o.no_think ? think.visible : response;
+        history.push_back({ "assistant", (o.no_think ? std::string(EMPTY_THINK) : std::string()) + reply });
         return true;
     };
 
