@@ -16,6 +16,7 @@
 - On device: installed in /var/mobile/llama, signed with ent.xml (platform-application, no-container, get-task-allow)
 - Measured by user: Bonsai-1.7B Q1_0 at 42.7 tok/s on the iPhone 8
 - Open: Ollama on the phone (started from a .sh) refuses native apps while Safari works; user rejects address/bind theories and wants the launcher .sh fixed; the .sh is not on this laptop
+- smolchat web UI (web.h) now has markdown rendering, text-file attachments and a /search endpoint (DuckDuckGo via curl) that prepends results as context; page JS tested with deno
 
 ## Key decisions
 - Never compile on this i3 laptop (machine-ops); use GitHub Actions macos-15-intel
@@ -56,3 +57,4 @@
 - 2026-12-13: added llama-server (run 49147599685, success after 4 failed runs)
 - 2026-12-13: added roothide service script and ollama-fix.sh
 - 2026-12-14: Ollama-on-iPhone app-connect issue unresolved; no Ollama files exist on the laptop
+- 2026-12-14: web.h reworked (markdown, attachments, /search); CI run 49223580283 success; new signed bundle in dist/
