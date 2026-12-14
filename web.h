@@ -57,6 +57,9 @@ static const char WEB_PAGE[] = R"HTML(<!doctype html>
   .chip button { height: auto; padding: 0 6px; background: transparent; color: #24231f; font-size: 15px; }
   #attach, #search { margin-left: 0; margin-right: 8px; background: #e7e5dd; color: #24231f; padding: 0 12px; }
   .msg.bot { white-space: normal; }
+  .msg.bot details.think { margin: 0 0 8px; border-left: 3px solid #c9c6bb; padding-left: 10px; color: #5c594f; }
+  .msg.bot details.think summary { cursor: pointer; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #827f74; }
+  .msg.bot .think-body { white-space: pre-wrap; font-size: 15px; margin-top: 6px; }
   .msg.bot p, .msg.bot li, .msg.bot blockquote { margin: 0 0 8px; white-space: pre-wrap; }
   .msg.bot p:last-child, .msg.bot ul:last-child, .msg.bot ol:last-child { margin-bottom: 0; }
   .msg.bot h3, .msg.bot h4, .msg.bot h5, .msg.bot h6 { margin: 10px 0 6px; line-height: 1.25; }
@@ -72,7 +75,7 @@ static const char WEB_PAGE[] = R"HTML(<!doctype html>
 <body>
 <header><h1>smolchat</h1><button id="reset" type="button">New chat</button></header>
 <div id="log"></div>
-<footer><div id="chips"></div><form id="form"><button id="attach" type="button" title="Attach text files" aria-label="Attach files">📎</button><button id="search" type="button" title="Search the web" aria-label="Search">🔎</button><input id="box" autocomplete="off" placeholder="Ask something" aria-label="Message"><input id="files" type="file" multiple hidden accept="text/*,.md,.json,.csv,.log,.xml,.yaml,.yml,.sh,.c,.h,.cpp,.js,.ts,.py,.html,.css"><button id="send" type="submit">Send</button></form></footer>
+<footer><div id="chips"></div><form id="form"><button id="attach" type="button" title="Attach text files" aria-label="Attach files">Attach</button><button id="search" type="button" title="Search the web" aria-label="Search">Search</button><input id="box" autocomplete="off" placeholder="Ask something" aria-label="Message"><input id="files" type="file" multiple hidden accept=".txt,.md,.markdown,.json,.csv,.tsv,.log,.xml,.yaml,.yml,.toml,.ini,.conf,.sh,.c,.h,.cpp,.hpp,.js,.ts,.jsx,.tsx,.py,.rb,.go,.rs,.java,.swift,.html,.css,.sql"><button id="send" type="submit">Send</button></form></footer>
 <script>
 var log = document.getElementById('log');
 var box = document.getElementById('box');
@@ -164,11 +167,27 @@ function md(src) {
 }
 
 var lastRender = 0;
-function renderInto(el, text, force) {
+function renderReply(el, text, force) {
   var now = Date.now();
   if (!force && now - lastRender < 80) { return; }
   lastRender = now;
-  el.innerHTML = md(text);
+  var open = text.indexOf(' thinking');
+  var close = text.indexOf('</think>');
+  var think = '';
+  var answer = text;
+  if (close >= 0 && (open < 0 || open < close)) {
+    think = text.slice(open >= 0 ? open + 7 : 0, close);
+    answer = text.slice(close + 8);
+  } else if (open >= 0) {
+    think = text.slice(open + 7);
+    answer = '';
+  }
+  var html = '';
+  if (think.replace(/\s+/g, '')) {
+    html += '<details class="think"' + (close < 0 ? ' open' : '') + '><summary>Thinking</summary><div class="think-body">' + esc(think) + '</div></details>';
+  }
+  html += md(answer);
+  el.innerHTML = html;
 }
 
 function drawChips() {
@@ -184,10 +203,10 @@ function drawChips() {
     c.appendChild(t); c.appendChild(x); chips.appendChild(c);
   }
   pending.forEach(function (f, i) {
-    chip('📎 ' + f.name, function () { pending.splice(i, 1); drawChips(); });
+    chip('file: ' + f.name, function () { pending.splice(i, 1); drawChips(); });
   });
   if (searchCtx) {
-    chip('🔎 ' + searchCtx.query, function () { searchCtx = null; drawChips(); });
+    chip('search: ' + searchCtx.query, function () { searchCtx = null; drawChips(); });
   }
 }
 
@@ -228,7 +247,7 @@ function ask() {
   function show(t) {
     var i = t.indexOf('\x1e');
     var reply = i < 0 ? t : t.slice(0, i);
-    if (reply) { started = true; m.className = 'msg bot'; lastReply = reply; renderInto(m, reply, false); }
+    if (reply) { started = true; m.className = 'msg bot'; lastReply = reply; renderReply(m, reply, false); }
     if (i >= 0) { s.textContent = t.slice(i + 1); }
     bottom();
   }
@@ -251,7 +270,7 @@ function ask() {
   }).catch(function (e) {
     s.textContent = 'Error: ' + e.message;
   }).then(function () {
-    if (started) { renderInto(m, lastReply, true); }
+    if (started) { renderReply(m, lastReply, true); }
     if (!started) { m.className = 'msg bot'; m.textContent = '(no reply)'; }
     reader = null;
     setBusy(false);
@@ -417,6 +436,37 @@ static std::string run_capture(const std::string & cmd) {
     return out;
 }
 
+static std::string first_executable(const std::vector<std::string> & paths) {
+    for (size_t i = 0; i < paths.size(); i++) {
+        if (access(paths[i].c_str(), X_OK) == 0) {
+            return paths[i];
+        }
+    }
+    return std::string();
+}
+
+// Find a tool on PATH, then in extra_dirs (the roothide bootstrap bin etc.).
+static std::string which_tool(const std::string & tool, const std::vector<std::string> & extra_dirs) {
+    std::vector<std::string> cands;
+    const char * path = getenv("PATH");
+    const std::string dirs = path ? path : "/usr/bin:/bin:/usr/sbin:/sbin";
+    size_t pos = 0;
+    while (pos <= dirs.size()) {
+        size_t end = dirs.find(':', pos);
+        if (end == std::string::npos) {
+            end = dirs.size();
+        }
+        if (end > pos) {
+            cands.push_back(dirs.substr(pos, end - pos) + "/" + tool);
+        }
+        pos = end + 1;
+    }
+    for (size_t i = 0; i < extra_dirs.size(); i++) {
+        cands.push_back(extra_dirs[i] + "/" + tool);
+    }
+    return first_executable(cands);
+}
+
 static std::string json_unescape(const std::string & s) {
     std::string out;
     for (size_t i = 0; i < s.size(); i++) {
@@ -522,14 +572,32 @@ static void handle_connection(int fd, const turn_fn & turn, const std::function<
         }
         const std::string url = "https://api.duckduckgo.com/?q=" + url_encode(q) +
                                 "&format=json&no_html=1&skip_disambig=1";
-        std::string json = run_capture("curl -s -m 10 '" + url + "'");
-        if (json.empty()) {
-            json = run_capture("/usr/bin/curl -s -m 10 '" + url + "'");
+        std::vector<std::string> extra_dirs;
+        const char * jb = getenv("JBROOT");
+        if (jb && *jb) {
+            extra_dirs.push_back(std::string(jb) + "/usr/bin");
         }
-        if (json.empty()) {
-            respond_text(fd, "502 Bad Gateway", "search failed: curl is missing or there is no network\n");
+        extra_dirs.push_back("/usr/bin");
+        extra_dirs.push_back("/usr/local/bin");
+        std::string out;
+        const std::string curl = which_tool("curl", extra_dirs);
+        if (!curl.empty()) {
+            out = run_capture(curl + " -sS -m 10 '" + url + "' 2>&1");
+        } else {
+            const std::string wget = which_tool("wget", extra_dirs);
+            if (!wget.empty()) {
+                out = run_capture(wget + " -q -T 10 -O - '" + url + "' 2>&1");
+            }
+        }
+        const size_t first = out.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos || out[first] != '{') {
+            std::string msg = first == std::string::npos
+                ? "no curl or wget found and no output - is there network access?"
+                : out.substr(first, std::min<size_t>(300, out.size() - first));
+            respond_text(fd, "502 Bad Gateway", "search failed: " + msg + "\n");
             return;
         }
+        const std::string json = out;
         std::vector<std::string> items;
         collect_json_strings(json, "AbstractText", items, 1, 900);
         collect_json_strings(json, "Text", items, 6, 500);
