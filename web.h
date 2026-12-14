@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <functional>
 #include <string>
+#include <vector>
 
 using piece_fn = std::function<bool(const char *, size_t)>;
 using turn_fn  = std::function<bool(const std::string &, const piece_fn &, std::string &)>;
@@ -50,16 +51,36 @@ static const char WEB_PAGE[] = R"HTML(<!doctype html>
   button { height: 44px; padding: 0 18px; font-size: 16px; font-weight: 600; border: 0; border-radius: 10px; background: #2f5d50; color: #fff; -webkit-appearance: none; }
   form button { margin-left: 8px; }
   #reset { background: transparent; color: #2f5d50; padding: 0 4px; }
+  #chips { display: flex; flex-wrap: wrap; gap: 6px; max-width: 728px; margin: 0 auto 8px; }
+  .chip { background: #e7e5dd; border-radius: 8px; padding: 3px 4px 3px 8px; font-size: 13px; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+  .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip button { height: auto; padding: 0 6px; background: transparent; color: #24231f; font-size: 15px; }
+  #attach, #search { margin-left: 0; margin-right: 8px; background: #e7e5dd; color: #24231f; padding: 0 12px; }
+  .msg.bot { white-space: normal; }
+  .msg.bot p, .msg.bot li, .msg.bot blockquote { margin: 0 0 8px; white-space: pre-wrap; }
+  .msg.bot p:last-child, .msg.bot ul:last-child, .msg.bot ol:last-child { margin-bottom: 0; }
+  .msg.bot h3, .msg.bot h4, .msg.bot h5, .msg.bot h6 { margin: 10px 0 6px; line-height: 1.25; }
+  .msg.bot h3 { font-size: 19px; } .msg.bot h4 { font-size: 17px; } .msg.bot h5, .msg.bot h6 { font-size: 16px; }
+  .msg.bot ul, .msg.bot ol { margin: 0 0 8px; padding-left: 22px; }
+  .msg.bot blockquote { border-left: 3px solid #c9c6bb; padding-left: 10px; color: #5c594f; }
+  .msg.bot pre { background: #1f1e1c; color: #f4f3ef; border-radius: 10px; padding: 10px 12px; overflow-x: auto; margin: 0 0 8px; }
+  .msg.bot pre code { font: 13px/1.4 Menlo, Courier, monospace; white-space: pre; background: transparent; padding: 0; }
+  .msg.bot code { font: 13px Menlo, Courier, monospace; background: #eeede7; border-radius: 4px; padding: 1px 4px; }
+  .msg.bot a { color: #2f5d50; }
 </style>
 </head>
 <body>
 <header><h1>smolchat</h1><button id="reset" type="button">New chat</button></header>
 <div id="log"></div>
-<footer><form id="form"><input id="box" autocomplete="off" placeholder="Ask something" aria-label="Message"><button id="send" type="submit">Send</button></form></footer>
+<footer><div id="chips"></div><form id="form"><button id="attach" type="button" title="Attach text files" aria-label="Attach files">📎</button><button id="search" type="button" title="Search the web" aria-label="Search">🔎</button><input id="box" autocomplete="off" placeholder="Ask something" aria-label="Message"><input id="files" type="file" multiple hidden accept="text/*,.md,.json,.csv,.log,.xml,.yaml,.yml,.sh,.c,.h,.cpp,.js,.ts,.py,.html,.css"><button id="send" type="submit">Send</button></form></footer>
 <script>
 var log = document.getElementById('log');
 var box = document.getElementById('box');
 var send = document.getElementById('send');
+var chips = document.getElementById('chips');
+var filesInput = document.getElementById('files');
+var pending = [];
+var searchCtx = null;
 var busy = false;
 var reader = null;
 
@@ -77,24 +98,142 @@ function add(cls, text) {
 }
 function setBusy(b) { busy = b; send.textContent = b ? 'Stop' : 'Send'; }
 
+function esc(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function inline(s) {
+  s = s.replace(/`([^`\n]+)`/g, function (_, c) { return '<code>' + c + '</code>'; });
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  s = s.replace(/\[([^\]\n]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+  return s;
+}
+
+// Minimal markdown for streamed replies: fenced code, headings, lists,
+// blockquotes and paragraphs, with inline code/bold/italic/links.
+function md(src) {
+  var lines = esc(src.replace(/\r\n/g, '\n')).split('\n');
+  var out = '';
+  var i = 0;
+  function block(l) {
+    return /^```/.test(l) || /^(#{1,4})\s+/.test(l) || /^\s*[-*]\s+/.test(l) ||
+           /^\s*\d+[.)]\s+/.test(l) || /^&gt;\s?/.test(l);
+  }
+  while (i < lines.length) {
+    var line = lines[i];
+    if (/^```/.test(line)) {
+      var lang = line.slice(3).replace(/[^a-zA-Z0-9+#.-]/g, '');
+      i++;
+      var code = [];
+      while (i < lines.length && !/^```/.test(lines[i])) { code.push(lines[i]); i++; }
+      i++;
+      out += '<pre' + (lang ? ' data-lang="' + lang + '"' : '') + '><code>' + code.join('\n') + '</code></pre>';
+      continue;
+    }
+    var h = line.match(/^(#{1,4})\s+(.*)$/);
+    if (h) {
+      var n = Math.min(h[1].length + 2, 6);
+      out += '<h' + n + '>' + inline(h[2]) + '</h' + n + '>';
+      i++; continue;
+    }
+    if (/^\s*[-*]\s+/.test(line)) {
+      out += '<ul>';
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        out += '<li>' + inline(lines[i].replace(/^\s*[-*]\s+/, '')) + '</li>'; i++;
+      }
+      out += '</ul>'; continue;
+    }
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      out += '<ol>';
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+        out += '<li>' + inline(lines[i].replace(/^\s*\d+[.)]\s+/, '')) + '</li>'; i++;
+      }
+      out += '</ol>'; continue;
+    }
+    if (/^&gt;\s?/.test(line)) {
+      out += '<blockquote>' + inline(line.replace(/^&gt;\s?/, '')) + '</blockquote>'; i++; continue;
+    }
+    if (/^\s*$/.test(line)) { i++; continue; }
+    var p = [];
+    while (i < lines.length && !/^\s*$/.test(lines[i]) && !block(lines[i])) { p.push(lines[i]); i++; }
+    out += '<p>' + inline(p.join('\n')) + '</p>';
+  }
+  return out;
+}
+
+var lastRender = 0;
+function renderInto(el, text, force) {
+  var now = Date.now();
+  if (!force && now - lastRender < 80) { return; }
+  lastRender = now;
+  el.innerHTML = md(text);
+}
+
+function drawChips() {
+  chips.textContent = '';
+  function chip(label, onx) {
+    var c = document.createElement('span');
+    c.className = 'chip';
+    var t = document.createElement('span');
+    t.textContent = label;
+    var x = document.createElement('button');
+    x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', 'Remove ' + label);
+    x.addEventListener('click', onx);
+    c.appendChild(t); c.appendChild(x); chips.appendChild(c);
+  }
+  pending.forEach(function (f, i) {
+    chip('📎 ' + f.name, function () { pending.splice(i, 1); drawChips(); });
+  });
+  if (searchCtx) {
+    chip('🔎 ' + searchCtx.query, function () { searchCtx = null; drawChips(); });
+  }
+}
+
+var MAX_FILE = 65536;
+function readFile(f) {
+  var r = new FileReader();
+  r.onload = function () {
+    var text = String(r.result);
+    var cut = text.length > MAX_FILE;
+    pending.push({ name: f.name + (cut ? ' (truncated)' : ''), text: cut ? text.slice(0, MAX_FILE) : text });
+    drawChips();
+  };
+  r.readAsText(f);
+}
+
 function ask() {
   if (busy) { if (reader) { reader.cancel(); } return; }
   var text = box.value.replace(/^\s+|\s+$/g, '');
-  if (!text) { return; }
+  if (!text && !pending.length && !searchCtx) { return; }
+  var payload = '';
+  if (searchCtx) { payload += 'Web search results for "' + searchCtx.query + '":\n' + searchCtx.text + '\n\n'; }
+  payload += text;
+  if (pending.length) {
+    payload += (payload ? '\n\n' : '') + pending.map(function (f) {
+      return '--- file: ' + f.name + ' ---\n' + f.text + '\n--- end of ' + f.name + ' ---';
+    }).join('\n\n');
+  }
+  var shown = text;
+  if (searchCtx) { shown = (shown ? shown + '\n' : '') + '[search: ' + searchCtx.query + ']'; }
+  if (pending.length) { shown = (shown ? shown + '\n' : '') + '[' + pending.map(function (f) { return f.name; }).join(', ') + ']'; }
+  pending = []; searchCtx = null; drawChips();
   box.value = '';
-  add('msg user', text);
+  add('msg user', shown);
   var m = add('msg bot waiting', 'Thinking…');
   var s = add('stats', '');
   var started = false;
+  var lastReply = '';
   function show(t) {
     var i = t.indexOf('\x1e');
     var reply = i < 0 ? t : t.slice(0, i);
-    if (reply) { started = true; m.className = 'msg bot'; m.textContent = reply; }
+    if (reply) { started = true; m.className = 'msg bot'; lastReply = reply; renderInto(m, reply, false); }
     if (i >= 0) { s.textContent = t.slice(i + 1); }
     bottom();
   }
   setBusy(true);
-  post('/chat', text).then(function (r) {
+  post('/chat', payload).then(function (r) {
     if (!r.ok) { throw new Error('the server answered ' + r.status); }
     if (!r.body) { return r.text().then(show); }
     reader = r.body.getReader();
@@ -112,6 +251,7 @@ function ask() {
   }).catch(function (e) {
     s.textContent = 'Error: ' + e.message;
   }).then(function () {
+    if (started) { renderInto(m, lastReply, true); }
     if (!started) { m.className = 'msg bot'; m.textContent = '(no reply)'; }
     reader = null;
     setBusy(false);
@@ -122,6 +262,26 @@ document.getElementById('form').addEventListener('submit', function (e) { e.prev
 document.getElementById('reset').addEventListener('click', function () {
   if (busy) { return; }
   post('/reset').then(function () { log.textContent = ''; box.focus(); });
+});
+document.getElementById('attach').addEventListener('click', function () { filesInput.click(); });
+filesInput.addEventListener('change', function () {
+  for (var i = 0; i < filesInput.files.length; i++) { readFile(filesInput.files[i]); }
+  filesInput.value = '';
+});
+document.getElementById('search').addEventListener('click', function () {
+  if (busy) { return; }
+  var q = box.value.replace(/^\s+|\s+$/g, '') || prompt('Search the web for:');
+  if (!q) { return; }
+  var s = add('stats', 'Searching for "' + q + '"…');
+  post('/search', q).then(function (r) {
+    if (!r.ok) { throw new Error('search failed (' + r.status + ')'); }
+    return r.text();
+  }).then(function (t) {
+    s.textContent = '';
+    searchCtx = { query: q, text: t };
+    drawChips();
+    box.focus();
+  }).catch(function (e) { s.textContent = 'Search error: ' + e.message; });
 });
 post('/reset');
 </script>
@@ -173,7 +333,7 @@ static void respond_text(int fd, const char * status, const std::string & text) 
 
 static bool read_request(int fd, http_request & req) {
     const size_t max_head = 16 * 1024;
-    const size_t max_body = 64 * 1024;
+    const size_t max_body = 4 * 1024 * 1024; // room for attached text files and search context
 
     std::string data;
     char buf[4096];
@@ -225,6 +385,101 @@ static bool read_request(int fd, http_request & req) {
     return true;
 }
 
+static std::string url_encode(const std::string & s) {
+    static const char hex[] = "0123456789ABCDEF";
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        const unsigned char c = (unsigned char) s[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~') {
+            out += (char) c;
+        } else {
+            out += '%';
+            out += hex[c >> 4];
+            out += hex[c & 15];
+        }
+    }
+    return out;
+}
+
+static std::string run_capture(const std::string & cmd) {
+    std::string out;
+    FILE * p = popen(cmd.c_str(), "r");
+    if (!p) {
+        return out;
+    }
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
+        out.append(buf, n);
+    }
+    pclose(p);
+    return out;
+}
+
+static std::string json_unescape(const std::string & s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        const char c = s[i];
+        if (c != '\\' || i + 1 >= s.size()) {
+            out += c;
+            continue;
+        }
+        const char e = s[++i];
+        if (e == 'n') {
+            out += '\n';
+        } else if (e == 't') {
+            out += ' ';
+        } else if (e == 'u' && i + 4 < s.size()) {
+            const unsigned cp = (unsigned) strtoul(s.substr(i + 1, 4).c_str(), nullptr, 16);
+            i += 4;
+            if (cp < 0x80) {
+                out += (char) cp;
+            } else if (cp < 0x800) {
+                out += (char) (0xC0 | (cp >> 6));
+                out += (char) (0x80 | (cp & 0x3F));
+            } else {
+                out += (char) (0xE0 | (cp >> 12));
+                out += (char) (0x80 | ((cp >> 6) & 0x3F));
+                out += (char) (0x80 | (cp & 0x3F));
+            }
+        } else {
+            out += e;
+        }
+    }
+    return out;
+}
+
+// Collect "key":"value" strings from a JSON blob (enough for DuckDuckGo's reply).
+static void collect_json_strings(const std::string & json, const std::string & key,
+                                 std::vector<std::string> & out, size_t max_items, size_t max_len) {
+    const std::string pat = "\"" + key + "\":\"";
+    size_t pos = 0;
+    while (out.size() < max_items && (pos = json.find(pat, pos)) != std::string::npos) {
+        size_t i = pos + pat.size();
+        std::string raw;
+        for (; i < json.size(); i++) {
+            if (json[i] == '\\' && i + 1 < json.size()) {
+                raw += json[i];
+                raw += json[++i];
+            } else if (json[i] == '"') {
+                break;
+            } else {
+                raw += json[i];
+            }
+        }
+        std::string text = json_unescape(raw);
+        if (!text.empty()) {
+            if (text.size() > max_len) {
+                text.resize(max_len);
+                text += "...";
+            }
+            out.push_back(text);
+        }
+        pos = i + 1;
+    }
+}
+
 static void handle_connection(int fd, const turn_fn & turn, const std::function<void()> & reset) {
     const timeval timeout = { 15, 0 };
     const int one = 1;
@@ -240,7 +495,7 @@ static void handle_connection(int fd, const turn_fn & turn, const std::function<
         respond(fd, "200 OK", "text/html; charset=utf-8", WEB_PAGE, sizeof(WEB_PAGE) - 1);
         return;
     }
-    if (req.method != "POST" || (req.path != "/chat" && req.path != "/reset")) {
+    if (req.method != "POST" || (req.path != "/chat" && req.path != "/reset" && req.path != "/search")) {
         respond_text(fd, "404 Not Found", "not found\n");
         return;
     }
@@ -251,6 +506,41 @@ static void handle_connection(int fd, const turn_fn & turn, const std::function<
     if (req.path == "/reset") {
         reset();
         respond(fd, "204 No Content", "text/plain", "", 0);
+        return;
+    }
+    if (req.path == "/search") {
+        std::string q = req.body;
+        const size_t a = q.find_first_not_of(" \t\r\n");
+        const size_t b = q.find_last_not_of(" \t\r\n");
+        q = a == std::string::npos ? std::string() : q.substr(a, b - a + 1);
+        if (q.empty()) {
+            respond_text(fd, "400 Bad Request", "empty query\n");
+            return;
+        }
+        if (q.size() > 256) {
+            q.resize(256);
+        }
+        const std::string url = "https://api.duckduckgo.com/?q=" + url_encode(q) +
+                                "&format=json&no_html=1&skip_disambig=1";
+        std::string json = run_capture("curl -s -m 10 '" + url + "'");
+        if (json.empty()) {
+            json = run_capture("/usr/bin/curl -s -m 10 '" + url + "'");
+        }
+        if (json.empty()) {
+            respond_text(fd, "502 Bad Gateway", "search failed: curl is missing or there is no network\n");
+            return;
+        }
+        std::vector<std::string> items;
+        collect_json_strings(json, "AbstractText", items, 1, 900);
+        collect_json_strings(json, "Text", items, 6, 500);
+        std::string text;
+        for (size_t i = 0; i < items.size(); i++) {
+            text += "- " + items[i] + "\n";
+        }
+        if (text.empty()) {
+            text = "(no results)\n";
+        }
+        respond_text(fd, "200 OK", text);
         return;
     }
     if (req.body.empty()) {
