@@ -483,7 +483,7 @@ new file mode 100644
 index 0000000..16adbb2
 --- /dev/null
 +++ b/ggml/src/ggml-cpu/moe-pager-ios.inc
-@@ -0,0 +1,498 @@
+@@ -0,0 +1,502 @@
 +// ipad-air: expert pager for mixture-of-experts models bigger than the address space (EXPERIMENT.md section 21.8, included in
 +// repack.cpp). iOS caps a process at about 1.7 GB of mappings (E136), so experts can't be mapped at all, not even lazily:
 +//  * the GGUF has its expert tensors last (tools/gguf_experts_last.py) and llama.cpp maps only the part before them;
@@ -857,10 +857,14 @@ index 0000000..16adbb2
 +    for (int p = 0; p < 128; p++) { mx = std::max(mx, 3.0f * (fabsf(a[2 * p]) + fabsf(a[2 * p + 1]))); }
 +    const float s = mx / 127.0f, inv = s > 0.0f ? 1.0f / s : 0.0f;
 +    *tS = s;
++    static const float c03v[4] = { 0.0f, 1.0f, 2.0f, 3.0f };
++    const float32x4_t c03 = vld1q_f32(c03v);
 +    for (int p = 0; p < 128; p++) {
 +        const float a0 = a[2 * p] * inv, a1 = a[2 * p + 1] * inv;
-+        int8_t * t = T + p * 16;
-+        for (int n = 0; n < 16; n++) { t[n] = (int8_t) lrintf((float) (n & 3) * a0 + (float) (n >> 2) * a1); }
++        const float32x4_t v0 = vmulq_n_f32(c03, a0), va1 = vdupq_n_f32(a1);
++        const int16x8_t p01 = vcombine_s16(vqmovn_s32(vcvtnq_s32_f32(v0)), vqmovn_s32(vcvtnq_s32_f32(vmlaq_n_f32(v0, va1, 1.0f))));
++        const int16x8_t p23 = vcombine_s16(vqmovn_s32(vcvtnq_s32_f32(vmlaq_n_f32(v0, va1, 2.0f))), vqmovn_s32(vcvtnq_s32_f32(vmlaq_n_f32(v0, va1, 3.0f))));
++        vst1q_s8(T + p * 16, vcombine_s8(vqmovn_s16(p01), vqmovn_s16(p23)));
 +    }
 +    float sj[16], ms = 0.0f;
 +    for (int j = 0; j < 16; j++) { float x = 0.0f; for (int c = 0; c < 16; c++) { x += a[16 * j + c]; } sj[j] = x; ms = std::max(ms, fabsf(x)); }
