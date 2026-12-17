@@ -1645,6 +1645,41 @@ index 9282ca2..72b5bfc 100644
          const ggml_tensor * src0 = op->src[0];
          const ggml_tensor * src1 = op->src[1];
          ggml_tensor *       dst  = op;
+@@ -4741,6 +4741,34 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PARAM_TYPE>
+         const int64_t max_nchunk = (nr0 + min_chunk_size - 1) / min_chunk_size;
+         nchunk0                  = MIN(nchunk0, max_nchunk);
+ 
++        // iphone8: guided self-scheduling for single-plane matmuls of up to 4 rows (token
++        // generation, small batches): each grab takes remaining / (2 * nth) row groups (at least
++        // ngroups / (16 * nth)), so a slow or preempted thread leaves a short tail instead of
++        // idling the others (the TV's E64: 2B +2.4 %). GGML_CHUNK_GUIDED=0 = stock chunking.
++        static const bool guided = getenv("GGML_CHUNK_GUIDED") == nullptr || atoi(getenv("GGML_CHUNK_GUIDED")) != 0;
++        if (guided && nchunk1 == 1 && nth > 1 && ne11 <= 4) {
++            const int64_t ngroups = (nr0 + NB_COLS - 1) / NB_COLS;
++            const int64_t min_g   = MAX(1, ngroups / (16 * nth));
++            if (ith == 0) {
++                ggml_threadpool_chunk_set(params->threadpool, 0);
++            }
++            ggml_barrier(params->threadpool);
++            while (true) {
++                const int64_t seen = ggml_threadpool_chunk_add(params->threadpool, 0);
++                if (seen >= ngroups) {
++                    break;
++                }
++                const int64_t size  = MAX(min_g, (ngroups - seen) / (2 * nth));
++                const int64_t start = ggml_threadpool_chunk_add(params->threadpool, (int) size);
++                if (start >= ngroups) {
++                    break;
++                }
++                const int64_t end = MIN(start + size, ngroups);
++                forward_mul_mat_one_chunk(params, dst, start * NB_COLS, MIN(end * NB_COLS, ne01), 0, ne11);
++            }
++            return;
++        }
++
+         if (ith == 0) {
+             // Every thread starts at ith, so the first unprocessed chunk is nth.  This save a bit of coordination right at the start.
+             ggml_threadpool_chunk_set(params->threadpool, nth);
 @@ -4927,9 +4993,79 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
  
  }  // namespace ggml::cpu::repack
