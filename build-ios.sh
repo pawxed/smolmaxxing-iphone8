@@ -44,7 +44,8 @@ cmake -S "$SRC" -B "$BUILD" \
   -DCMAKE_MACOSX_BUNDLE=OFF \
   -DBUILD_SHARED_LIBS=OFF \
   -DGGML_NATIVE=OFF \
-  -DGGML_CPU_ARM_ARCH=armv8-a \
+  -DCMAKE_C_FLAGS="-mcpu=apple-a11" \
+  -DCMAKE_CXX_FLAGS="-mcpu=apple-a11" \
   -DGGML_METAL=OFF \
   -DGGML_ACCELERATE=OFF \
   -DGGML_BLAS=OFF \
@@ -60,7 +61,7 @@ cmake -S "$SRC" -B "$BUILD" \
 cmake --build "$BUILD" --target llama-simple llama-server llama-bench -j "$JOBS"
 
 mkdir -p "$BIN"
-CXXFLAGS=(-std=c++17 -O2 -DNDEBUG -arch arm64 -isysroot "$SDK" "-miphoneos-version-min=$MIN_IOS")
+CXXFLAGS=(-std=c++17 -O2 -DNDEBUG -arch arm64 -isysroot "$SDK" "-miphoneos-version-min=$MIN_IOS" -mcpu=apple-a11)
 LIBS=("$BUILD/src/libllama.a" "$BUILD/ggml/src/libggml.a" "$BUILD/ggml/src/libggml-cpu.a" "$BUILD/ggml/src/libggml-base.a")
 
 /usr/bin/clang++ "${CXXFLAGS[@]}" \

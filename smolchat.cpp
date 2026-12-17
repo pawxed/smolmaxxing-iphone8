@@ -14,6 +14,9 @@
 #include "web.h"
 
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#endif
 
 #include <algorithm>
 #include <clocale>
@@ -30,6 +33,7 @@ struct options {
     std::string model;
     std::string system_prompt;
     int      n_threads      = 2;
+    int      n_threads_batch = 0;     // 0 = same as n_threads; the prompt wants more threads than generation
     int      n_ctx          = 1024;
     int      n_ubatch       = 512;
     int      n_predict      = 400;
@@ -134,6 +138,8 @@ private:
 static void usage(const char * name) {
     printf("usage: %s -m model.gguf [options]\n"
            "  -t N                threads (default 2)\n"
+           "  -tb N               threads for reading the prompt (default: same as -t; 4 to 6 uses the\n"
+           "                      efficiency cores, which pay off on prompt processing but not on generation)\n"
            "  -c N                context size in tokens (default 1024)\n"
            "  -b N                tokens evaluated at once; lower it to save memory (default 512)\n"
            "  -n N                maximum tokens per reply (default 400)\n"
@@ -164,6 +170,7 @@ static bool parse_args(int argc, char ** argv, options & o) {
         if      (a == "-m")               { o.model = v; }
         else if (a == "-s")               { o.system_prompt = v; }
         else if (a == "-t")               { o.n_threads = atoi(v); }
+        else if (a == "-tb")              { o.n_threads_batch = atoi(v); }
         else if (a == "-c")               { o.n_ctx = atoi(v); }
         else if (a == "-b")               { o.n_ubatch = atoi(v); }
         else if (a == "-n")               { o.n_predict = atoi(v); }
@@ -176,7 +183,7 @@ static bool parse_args(int argc, char ** argv, options & o) {
         else if (a == "--host")           { o.host = v; }
         else                              { return false; }
     }
-    return !o.model.empty() && o.n_threads > 0 && o.n_ctx > 0 && o.n_ubatch > 0 && o.n_predict > 0;
+    return !o.model.empty() && o.n_threads > 0 && o.n_threads_batch >= 0 && o.n_ctx > 0 && o.n_ubatch > 0 && o.n_predict > 0;
 }
 
 // returns false if the model's chat template is not one llama.cpp can apply
@@ -301,6 +308,11 @@ static bool decode(llama_context * ctx, llama_batch_ext * batch, const llama_tok
 }
 
 int main(int argc, char ** argv) {
+#if defined(__APPLE__)
+    // Ask the scheduler for the performance cores: a background shell or daemon
+    // otherwise gets a low QoS and is parked on the efficiency cores.
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
     std::setlocale(LC_NUMERIC, "C");
 
     options o;
@@ -308,6 +320,11 @@ int main(int argc, char ** argv) {
         usage(argv[0]);
         return 1;
     }
+
+    // The pager's own experiments found these free (no quality change); keep
+    // whatever the user already set in the environment.
+    setenv("GGML_MOE_PREFETCH", "1", 0);
+    setenv("GGML_MOE_LFU", "0.95", 0);
 
     const bool tty = isatty(STDOUT_FILENO);
     const char * c_user  = tty ? "\033[32m" : "";
@@ -357,7 +374,7 @@ int main(int argc, char ** argv) {
     ctx_params.n_batch         = o.n_ctx;
     ctx_params.n_ubatch        = std::min(o.n_ubatch, o.n_ctx);
     ctx_params.n_threads       = o.n_threads;
-    ctx_params.n_threads_batch = o.n_threads;
+    ctx_params.n_threads_batch = o.n_threads_batch > 0 ? o.n_threads_batch : o.n_threads;
     llama_context * ctx = llama_init_from_model(model, ctx_params);
     if (!ctx) {
         fprintf(stderr, "error: failed to create the context\n");
