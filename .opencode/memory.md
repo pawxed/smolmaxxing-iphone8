@@ -48,6 +48,8 @@
 - Safari can only prove the static GET / handler; model requests go through the runner
 - Never run global pkill/killall of labwc/foot/swayidle on this laptop
 - edit tool can fail on literal think-tag strings in oldString; fall back to line-number sed or the write tool
+- clang -mcpu=apple-a11: FP16 NEON + LSE atomics + CRC, no dotprod (A11 lacks it); use -mtune only if a SIGILL shows up
+- smolchat: -t for generation, -tb for prompt processing (E-cores help prefill, hurt decode)
 
 ## Next steps
 - Get the Ollama launcher .sh from the phone (cat it in NewTerm), patch OLLAMA_HOST=0.0.0.0:PORT + iOS-safe kill, retest
@@ -60,3 +62,4 @@
 - 2026-12-14: Ollama-on-iPhone app-connect issue unresolved; no Ollama files exist on the laptop
 - 2026-12-14: web.h reworked (markdown, attachments, /search); CI run 49223580283 success; new signed bundle in dist/
 - 2026-12-14: UI overhaul (tables, math, dark mode, copy, restore, jump) + reasoning filter under --no-think; CI 49237191047 success; new signed bundle in dist/
+- 2026-12-18: A11-specific build (-mcpu=apple-a11), -tb prompt threads, interactive QoS, pager defaults (prefetch + LFU); CI 50131225122 success; new signed bundle in dist/
