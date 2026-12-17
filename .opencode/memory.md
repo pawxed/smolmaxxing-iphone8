@@ -63,3 +63,4 @@
 - 2026-12-14: web.h reworked (markdown, attachments, /search); CI run 49223580283 success; new signed bundle in dist/
 - 2026-12-14: UI overhaul (tables, math, dark mode, copy, restore, jump) + reasoning filter under --no-think; CI 49237191047 success; new signed bundle in dist/
 - 2026-12-18: A11-specific build (-mcpu=apple-a11), -tb prompt threads, interactive QoS, pager defaults (prefetch + LFU); CI 50131225122 success; new signed bundle in dist/
+- 2026-12-18: ported the TV patch's guided matmul scheduling to the generic repack path; CI 50143909474 success; new signed bundle in dist/
