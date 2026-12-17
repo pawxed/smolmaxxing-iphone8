@@ -44,8 +44,8 @@ cmake -S "$SRC" -B "$BUILD" \
   -DCMAKE_MACOSX_BUNDLE=OFF \
   -DBUILD_SHARED_LIBS=OFF \
   -DGGML_NATIVE=OFF \
-  -DCMAKE_C_FLAGS="-mcpu=apple-a11 -flto -ffast-math" \
-  -DCMAKE_CXX_FLAGS="-mcpu=apple-a11 -flto -ffast-math" \
+  -DCMAKE_C_FLAGS="-mcpu=apple-a11 -flto -ffast-math -fno-finite-math-only" \
+  -DCMAKE_CXX_FLAGS="-mcpu=apple-a11 -flto -ffast-math -fno-finite-math-only" \
   -DGGML_METAL=OFF \
   -DGGML_ACCELERATE=OFF \
   -DGGML_BLAS=OFF \
