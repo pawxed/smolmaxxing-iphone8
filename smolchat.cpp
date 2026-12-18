@@ -43,6 +43,7 @@ struct options {
     uint32_t seed           = LLAMA_DEFAULT_SEED;
     bool     no_think       = false;
     int      n_experts      = 0;      // mixture of experts: experts used per token (0 = the model's own)
+    int      n_gpu_layers   = 0;      // layers on the Metal GPU (0 = CPU only)
     int         port = 0;           // 0 = terminal chat
     std::string host = "127.0.0.1";
 };
@@ -149,6 +150,8 @@ static void usage(const char * name) {
            "  --repeat-last N     tokens the penalty looks back over (default 256)\n"
            "  --seed N            sampling seed\n"
            "  --experts N         mixture-of-experts models: use N experts per token (fewer is faster, lower quality)\n"
+           "  -ngl N              layers to run on the Metal GPU (default 0; the expert pager and the\n"
+           "                      1-bit kernels always run on the CPU)\n"
            "  --no-think          skip the reasoning block on models that have one\n"
            "  --serve PORT        serve a chat page over HTTP instead of the terminal chat\n"
            "  --host ADDRESS      address to listen on (default 127.0.0.1; there is no login,\n"
@@ -178,6 +181,7 @@ static bool parse_args(int argc, char ** argv, options & o) {
         else if (a == "--repeat-penalty") { o.repeat_penalty = (float) atof(v); }
         else if (a == "--repeat-last")    { o.repeat_last = atoi(v); }
         else if (a == "--experts")        { o.n_experts = atoi(v); }
+        else if (a == "-ngl")             { o.n_gpu_layers = atoi(v); }
         else if (a == "--seed")           { o.seed = (uint32_t) strtoul(v, nullptr, 10); }
         else if (a == "--serve")          { o.port = atoi(v); }
         else if (a == "--host")           { o.host = v; }
@@ -341,7 +345,7 @@ int main(int argc, char ** argv) {
     llama_backend_init();
 
     llama_model_params model_params = llama_model_default_params();
-    model_params.n_gpu_layers = 0;
+    model_params.n_gpu_layers = o.n_gpu_layers;
     std::vector<llama_model_kv_override> kvo;
     if (o.n_experts > 0) {
         // override <arch>.expert_used_count; the expert pager's prefetch reads GGML_MOE_USED

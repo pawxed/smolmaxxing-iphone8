@@ -46,7 +46,8 @@ cmake -S "$SRC" -B "$BUILD" \
   -DGGML_NATIVE=OFF \
   -DCMAKE_C_FLAGS="-mcpu=apple-a11 -flto -ffast-math -fno-finite-math-only" \
   -DCMAKE_CXX_FLAGS="-mcpu=apple-a11 -flto -ffast-math -fno-finite-math-only" \
-  -DGGML_METAL=OFF \
+  -DGGML_METAL=ON \
+  -DGGML_METAL_EMBED_LIBRARY=ON \
   -DGGML_ACCELERATE=OFF \
   -DGGML_BLAS=OFF \
   -DGGML_OPENMP=OFF \
@@ -62,14 +63,15 @@ cmake --build "$BUILD" --target llama-simple llama-server llama-bench -j "$JOBS"
 
 mkdir -p "$BIN"
 CXXFLAGS=(-std=c++17 -O2 -DNDEBUG -arch arm64 -isysroot "$SDK" "-miphoneos-version-min=$MIN_IOS" -mcpu=apple-a11 -flto)
-LIBS=("$BUILD/src/libllama.a" "$BUILD/ggml/src/libggml.a" "$BUILD/ggml/src/libggml-cpu.a" "$BUILD/ggml/src/libggml-base.a")
+LIBS=("$BUILD/src/libllama.a" "$BUILD/ggml/src/libggml.a" "$BUILD/ggml/src/libggml-cpu.a" "$BUILD/ggml/src/libggml-base.a" "$BUILD/ggml/src/ggml-metal/libggml-metal.a")
+FRAMEWORKS=(-framework Metal -framework MetalKit -framework Foundation)
 
 /usr/bin/clang++ "${CXXFLAGS[@]}" \
   -I"$SRC/include" -I"$SRC/ggml/include" \
-  "$HERE/smolchat.cpp" "${LIBS[@]}" -o "$BIN/smolchat"
+  "$HERE/smolchat.cpp" "${LIBS[@]}" "${FRAMEWORKS[@]}" -o "$BIN/smolchat"
 /usr/bin/clang++ "${CXXFLAGS[@]}" \
   -I"$SRC/include" -I"$SRC/ggml/include" \
-  "$HERE/tinyppl.cpp" "${LIBS[@]}" -o "$BIN/tinyppl"
+  "$HERE/tinyppl.cpp" "${LIBS[@]}" "${FRAMEWORKS[@]}" -o "$BIN/tinyppl"
 cp "$BUILD/bin/llama-simple" "$BIN/llama-simple"
 cp "$BUILD/bin/llama-server" "$BIN/llama-server"
 cp "$BUILD/bin/llama-bench" "$BIN/llama-bench"
