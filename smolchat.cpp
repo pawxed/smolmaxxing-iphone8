@@ -44,6 +44,7 @@ struct options {
     bool     no_think       = false;
     int      n_experts      = 0;      // mixture of experts: experts used per token (0 = the model's own)
     int      n_gpu_layers   = 0;      // layers on the Metal GPU (0 = CPU only)
+    int      spec           = 0;      // speculative decoding: draft up to N tokens by prompt lookup
     int         port = 0;           // 0 = terminal chat
     std::string host = "127.0.0.1";
 };
@@ -152,6 +153,8 @@ static void usage(const char * name) {
            "  --experts N         mixture-of-experts models: use N experts per token (fewer is faster, lower quality)\n"
            "  -ngl N              layers to run on the Metal GPU (default 0; the expert pager and the\n"
            "                      1-bit kernels always run on the CPU)\n"
+           "  --spec N            speculative decoding: draft up to N tokens by looking the last\n"
+           "                      words up in the context (0 = off; needs a plain KV cache)\n"
            "  --no-think          skip the reasoning block on models that have one\n"
            "  --serve PORT        serve a chat page over HTTP instead of the terminal chat\n"
            "  --host ADDRESS      address to listen on (default 127.0.0.1; there is no login,\n"
@@ -182,6 +185,7 @@ static bool parse_args(int argc, char ** argv, options & o) {
         else if (a == "--repeat-last")    { o.repeat_last = atoi(v); }
         else if (a == "--experts")        { o.n_experts = atoi(v); }
         else if (a == "-ngl")             { o.n_gpu_layers = atoi(v); }
+        else if (a == "--spec")           { o.spec = atoi(v); }
         else if (a == "--seed")           { o.seed = (uint32_t) strtoul(v, nullptr, 10); }
         else if (a == "--serve")          { o.port = atoi(v); }
         else if (a == "--host")           { o.host = v; }
@@ -246,8 +250,9 @@ struct fast_sampler {
         }
     }
 
-    llama_token sample(llama_context * ctx, int n_vocab) {
-        float * logits = llama_get_logits_ith(ctx, -1);
+    llama_token sample(llama_context * ctx, int n_vocab) { return sample_at(ctx, n_vocab, -1); }
+    llama_token sample_at(llama_context * ctx, int n_vocab, int row) {
+        float * logits = llama_get_logits_ith(ctx, row);
         if (penalty != 1.0f) {
             std::vector<llama_token> ids(recent);
             std::sort(ids.begin(), ids.end());
@@ -309,6 +314,47 @@ static bool decode(llama_context * ctx, llama_batch_ext * batch, const llama_tok
     }
     llama_batch_ext_set_output_logits(batch, n - 1, true);
     return llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) == 0;
+}
+
+// like decode(), but keeps the logits of every position, for verifying a draft
+static bool decode_all(llama_context * ctx, llama_batch_ext * batch, const llama_token * tokens, int n, llama_pos pos_0) {
+    llama_batch_ext_clear(batch);
+    for (int i = 0; i < n; i++) {
+        const int32_t idx = llama_batch_ext_add_token(batch, 0, tokens[i]);
+        const llama_pos pos = pos_0 + i;
+        llama_batch_ext_set_pos(batch, idx, &pos);
+        llama_batch_ext_set_output_logits(batch, idx, true);
+    }
+    return llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) == 0;
+}
+
+// The continuation of the last ngram the last time it appeared in the context:
+// the draft for speculative decoding (prompt lookup). Searches the last window
+// tokens, newest occurrence first.
+static std::vector<llama_token> spec_lookup(const std::vector<llama_token> & toks, int ngram, int max_draft, size_t window) {
+    std::vector<llama_token> draft;
+    if (max_draft <= 0 || ngram <= 0 || toks.size() < (size_t) ngram + 2) {
+        return draft;
+    }
+    const size_t end   = toks.size();
+    const size_t begin = end > window ? end - window : 0;
+    const size_t last  = end - ngram;
+    for (size_t start = last - 1; ; start--) {
+        bool match = true;
+        for (int j = 0; j < ngram; j++) {
+            if (toks[start + j] != toks[last + j]) { match = false; break; }
+        }
+        if (match) {
+            for (size_t p = start + ngram; p < end && (int) draft.size() < max_draft; p++) {
+                draft.push_back(toks[p]);
+            }
+            break;
+        }
+        if (start == begin) {
+            break;
+        }
+    }
+    return draft;
 }
 
 int main(int argc, char ** argv) {
@@ -480,10 +526,99 @@ int main(int argc, char ** argv) {
         int n_generated = 0;
         int64_t t_sample = 0, t_decode = 0;
         const char * stop = "";
+
+        // Speculative decoding by prompt lookup: find the last ngram earlier in
+        // the context, draft what followed it, and verify the whole draft in one
+        // batch. Every token kept is exactly what the sampler would have drawn,
+        // so this changes speed, not the output.
+        bool spec_enabled = o.spec > 0 && !llama_model_is_hybrid(model);
+        if (o.spec > 0 && !spec_enabled) {
+            fprintf(stderr, "note: speculative decoding needs a model with a plain KV cache; keeping it off\n");
+        }
+        int spec_misses = 0, n_spec_accepted = 0;
+        std::vector<llama_token> ready;   // tokens sampled ahead of the loop
+        size_t n_ready_decoded = 0;       // how many at the front are already in the KV cache
+        const auto speculate = [&]() {
+            const int room = n_ctx - 1 - (int) evaluated.size();
+            if (evaluated.size() < 8 || room < 2) {
+                return;
+            }
+            const std::vector<llama_token> draft = spec_lookup(evaluated, 3, std::min(o.spec, room), 192);
+            if (draft.empty()) {
+                return;
+            }
+            const size_t start = evaluated.size();
+
+            const int64_t ts0 = llama_time_us();
+            const llama_token first = smpl.sample(ctx, n_vocab);
+            t_sample += llama_time_us() - ts0;
+            if (llama_vocab_is_eog(vocab, first) || first != draft[0]) {
+                ready.push_back(first);
+                return;
+            }
+            const int64_t td = llama_time_us();
+            const bool ok = decode_all(ctx, batch, draft.data(), (int) draft.size(), (llama_pos) start);
+            t_decode += llama_time_us() - td;
+            if (!ok) {
+                ready.push_back(first);
+                return;
+            }
+
+            size_t accepted = 1;
+            bool complete = true;
+            for (size_t i = 1; i < draft.size(); i++) {
+                const int64_t tsi = llama_time_us();
+                const llama_token t = smpl.sample_at(ctx, n_vocab, (int) i - 1);
+                t_sample += llama_time_us() - tsi;
+                if (t == draft[i] && !llama_vocab_is_eog(vocab, t)) {
+                    accepted++;
+                    continue;
+                }
+                complete = false;
+                for (size_t j = 0; j < accepted; j++) {
+                    ready.push_back(draft[j]);
+                }
+                ready.push_back(t);
+                break;
+            }
+            if (complete) {
+                for (size_t j = 0; j < draft.size(); j++) {
+                    ready.push_back(draft[j]);
+                }
+                const int64_t tsl = llama_time_us();
+                ready.push_back(smpl.sample_at(ctx, n_vocab, (int) draft.size() - 1));
+                t_sample += llama_time_us() - tsl;
+            }
+            n_ready_decoded = ready.size() - 1;   // all but the last are in the KV cache
+            n_spec_accepted += (int) accepted - 1;
+            spec_misses = accepted > 1 ? 0 : spec_misses + 1;
+            if (spec_misses >= 3) {
+                spec_enabled = false;
+            }
+            if (!complete && !llama_memory_seq_rm(mem, 0, (llama_pos) (start + accepted), -1)) {
+                // cannot happen with a plain KV cache; drop the cache instead of
+                // letting it get out of step with the tokens
+                llama_memory_clear(mem, true);
+                evaluated.clear();
+                n_ready_decoded = 0;
+            }
+        };
+
         while (true) {
-            const int64_t t_s0 = llama_time_us();
-            const llama_token id = smpl.sample(ctx, n_vocab);
-            t_sample += llama_time_us() - t_s0;
+            bool decoded_already = false;
+            llama_token id;
+            if (!ready.empty()) {
+                id = ready.front();
+                ready.erase(ready.begin());
+                if (n_ready_decoded > 0) {
+                    n_ready_decoded--;
+                    decoded_already = true;
+                }
+            } else {
+                const int64_t t_s0 = llama_time_us();
+                id = smpl.sample(ctx, n_vocab);
+                t_sample += llama_time_us() - t_s0;
+            }
             if (llama_vocab_is_eog(vocab, id)) {
                 break;
             }
@@ -506,6 +641,10 @@ int main(int argc, char ** argv) {
                 stop = ", stopped because the context is full";
                 break;
             }
+            if (decoded_already) {
+                evaluated.push_back(id);
+                continue;
+            }
             const int64_t t_d0 = llama_time_us();
             const bool decoded = decode(ctx, batch, &id, 1, (llama_pos) evaluated.size());
             t_decode += llama_time_us() - t_d0;
@@ -514,6 +653,13 @@ int main(int argc, char ** argv) {
                 break;
             }
             evaluated.push_back(id);
+            if (spec_enabled && ready.empty()) {
+                speculate();
+            }
+        }
+        // a stopped turn can leave verified draft tokens in the cache
+        if (llama_memory_seq_pos_max(mem, 0) + 1 > (llama_pos) evaluated.size()) {
+            llama_memory_seq_rm(mem, 0, (llama_pos) evaluated.size(), -1);
         }
         if (o.no_think && std::strcmp(stop, ", stopped") != 0) {
             think.finish(emit);
@@ -533,6 +679,9 @@ int main(int argc, char ** argv) {
         }
         if (dropped > 0) {
             stats += "; context full, dropped the " + std::to_string(dropped) + " oldest messages";
+        }
+        if (o.spec > 0) {
+            stats += "; spec " + std::to_string(n_spec_accepted) + " draft tokens accepted";
         }
 
         // keep the empty reasoning block in the history so the next turn's tokens line up
