@@ -177,6 +177,22 @@ final class ChatModel: ObservableObject {
         }
     }
 
+    // Simulator screenshot runs only (--preview-chat): sample bubbles so the
+    // CI layout job captures real chat rendering, including a waiting reply.
+    func seedPreviewChat() {
+        var a = ChatMessage(role: "assistant", text: "This is an **assistant** reply with a [link](https://example.com) and `code`.")
+        a.stats = "128 tok, 12.30 tok/s; prompt 42 tok, 30.00 tok/s"
+        var b = ChatMessage(role: "assistant", text: "", streaming: true)
+        b.streaming = true
+        messages = [
+            ChatMessage(role: "user", text: "What is the capital of France?"),
+            a,
+            ChatMessage(role: "user", text: "And of Japan?"),
+            b,
+        ]
+        currentModel = "preview.gguf"
+    }
+
     func saveCurrentSession() {
         guard !messages.isEmpty else { return }
         let now = Date()

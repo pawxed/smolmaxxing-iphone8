@@ -63,7 +63,13 @@ struct ContentView: View {
                 Button("Stop model", role: .destructive) { model.stopEngine(thenSwitch: false) }
                 Button("Cancel", role: .cancel) {}
             }
-            .onAppear { model.discover() }
+            .onAppear {
+                if ProcessInfo.processInfo.arguments.contains("--preview-chat") {
+                    model.seedPreviewChat()
+                } else {
+                    model.discover()
+                }
+            }
             .sheet(isPresented: $model.showPicker) {
                 ModelPicker(models: model.models) { model.startEngine(model: $0) }
             }
@@ -310,6 +316,9 @@ struct MessageView: View {
                         ForEach(0..<3) { _ in
                             Circle().frame(width: 5, height: 5).foregroundColor(.secondary)
                         }
+                        Text("Thinking…")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                     }
                 }
                 if !message.stats.isEmpty {

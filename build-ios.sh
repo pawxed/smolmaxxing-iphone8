@@ -122,6 +122,7 @@ if [[ "$MODE" != "cli" ]]; then
     -framework SwiftUI -framework UIKit -framework Foundation -lc++ \
     -o "$APP_BUNDLE/SmolChat"
   cp "$APP_SRC/Info.plist" "$APP_BUNDLE/Info.plist"
+  cp "$APP_SRC/entitlements.plist" "$APP_BUNDLE/entitlements.plist"
   (cd "$BIN" && rm -f SmolChat-unsigned.ipa && zip -q -r SmolChat-unsigned.ipa Payload && ls -lh SmolChat-unsigned.ipa)
 fi
 
