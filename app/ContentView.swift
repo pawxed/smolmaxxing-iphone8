@@ -15,6 +15,11 @@ struct ContentView: View {
     @State private var reminderTitle = ""
 
     var body: some View {
+        // --preview-settings (simulator screenshot runs only) shows Settings
+        // directly instead of as a sheet, so the layout is always captured.
+        if ProcessInfo.processInfo.arguments.contains("--preview-settings") {
+            SettingsView(store: model.settings, modelName: nil)
+        } else {
         NavigationView {
             VStack(spacing: 0) {
                 chat
@@ -68,12 +73,7 @@ struct ContentView: View {
                 Button("Stop model", role: .destructive) { model.stopEngine(thenSwitch: false) }
                 Button("Cancel", role: .cancel) {}
             }
-            .onAppear {
-                model.discover()
-                if ProcessInfo.processInfo.arguments.contains("--preview-settings") {
-                    showSettings = true
-                }
-            }
+            .onAppear { model.discover() }
             .sheet(isPresented: $model.showPicker) {
                 ModelPicker(models: model.models) { model.startEngine(model: $0) }
             }
@@ -201,6 +201,7 @@ struct ContentView: View {
             }
         }
         .navigationViewStyle(.stack)
+        }
     }
 
     @ViewBuilder private var chat: some View {
@@ -258,10 +259,10 @@ struct ContentView: View {
                         .font(.title3)
                 }
                 .tint(model.speech.listening ? .red : .accentColor)
-                TextField("Message", text: $model.input, axis: .vertical)
-                    .lineLimit(1...5)
+                TextField("Message", text: $model.input)
+                    .lineLimit(1)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .frame(height: 38)
                     .background(Color(.secondarySystemBackground))
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
