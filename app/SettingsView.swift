@@ -168,7 +168,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var pagerSection3: some View {
-        Section("GGML_MOE_* (expert pager, 0 = engine default)") {
+        Section {
             Toggle("GGML_MOE_NOCACHE", isOn: $draft.moeNoCache)
             Toggle("GGML_MOE_STATS", isOn: $draft.moeStats)
             Toggle("GGML_MOE_VERIFY", isOn: $draft.moeVerify)
@@ -176,6 +176,8 @@ struct SettingsView: View {
             TextField("GGML_MOE_TRACE (file path)", text: $draft.moeTrace)
                 .textInputAutocapitalization(.never)
                 .disableAutocorrect(true)
+        } header: {
+            Text("GGML_MOE_* (expert pager, 0 = engine default)")
         }
     }
 
