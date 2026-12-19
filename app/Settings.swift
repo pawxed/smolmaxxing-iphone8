@@ -1,8 +1,11 @@
 import Foundation
 
 struct EngineSettings: Codable, Equatable {
-    var threads: Int = 2
-    var threadsBatch: Int = 4
+    // Defaults match the measured-fastest on-device CLI configuration:
+    // 4 generation threads (E-cores hide pager flash latency), pool 32,
+    // small routing bias, and smolchat's own repeat window of 256.
+    var threads: Int = 4
+    var threadsBatch: Int = 6
     var context: Int = 1024
     var ubatch: Int = 256
     var predict: Int = 400
@@ -10,7 +13,7 @@ struct EngineSettings: Codable, Equatable {
     var seed: Int = 0
     var seedEnabled: Bool = false
     var repeatLast: Int = 256
-    var repeatLastEnabled: Bool = false
+    var repeatLastEnabled: Bool = true
     var noThink: Bool = false
     var experts: Int = 0
     var spec: Int = 0
@@ -21,8 +24,8 @@ struct EngineSettings: Codable, Equatable {
     var systemPrompt: String = ""
     var tavilyKey: String = ""
     // expert pager (GGML_MOE_*); 0 = engine default
-    var moePool: Int = 0
-    var moeBias: Double = 0
+    var moePool: Int = 32
+    var moeBias: Double = 0.05
     var moePrefetchK: Int = 0
     var moePrefetchAhead: Int = 0
     var moeReaders: Int = 0
@@ -60,8 +63,8 @@ struct EngineSettings: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        threads = try c.decodeIfPresent(Int.self, forKey: .threads) ?? 2
-        threadsBatch = try c.decodeIfPresent(Int.self, forKey: .threadsBatch) ?? 4
+        threads = try c.decodeIfPresent(Int.self, forKey: .threads) ?? 4
+        threadsBatch = try c.decodeIfPresent(Int.self, forKey: .threadsBatch) ?? 6
         context = try c.decodeIfPresent(Int.self, forKey: .context) ?? 1024
         ubatch = try c.decodeIfPresent(Int.self, forKey: .ubatch) ?? 256
         predict = try c.decodeIfPresent(Int.self, forKey: .predict) ?? 400
@@ -69,7 +72,7 @@ struct EngineSettings: Codable, Equatable {
         seed = try c.decodeIfPresent(Int.self, forKey: .seed) ?? 0
         seedEnabled = try c.decodeIfPresent(Bool.self, forKey: .seedEnabled) ?? false
         repeatLast = try c.decodeIfPresent(Int.self, forKey: .repeatLast) ?? 256
-        repeatLastEnabled = try c.decodeIfPresent(Bool.self, forKey: .repeatLastEnabled) ?? false
+        repeatLastEnabled = try c.decodeIfPresent(Bool.self, forKey: .repeatLastEnabled) ?? true
         noThink = try c.decodeIfPresent(Bool.self, forKey: .noThink) ?? false
         experts = try c.decodeIfPresent(Int.self, forKey: .experts) ?? 0
         spec = try c.decodeIfPresent(Int.self, forKey: .spec) ?? 0
@@ -79,8 +82,8 @@ struct EngineSettings: Codable, Equatable {
         repeatPenaltyEnabled = try c.decodeIfPresent(Bool.self, forKey: .repeatPenaltyEnabled) ?? true
         systemPrompt = try c.decodeIfPresent(String.self, forKey: .systemPrompt) ?? ""
         tavilyKey = try c.decodeIfPresent(String.self, forKey: .tavilyKey) ?? ""
-        moePool = try c.decodeIfPresent(Int.self, forKey: .moePool) ?? 0
-        moeBias = try c.decodeIfPresent(Double.self, forKey: .moeBias) ?? 0
+        moePool = try c.decodeIfPresent(Int.self, forKey: .moePool) ?? 32
+        moeBias = try c.decodeIfPresent(Double.self, forKey: .moeBias) ?? 0.05
         moePrefetchK = try c.decodeIfPresent(Int.self, forKey: .moePrefetchK) ?? 0
         moePrefetchAhead = try c.decodeIfPresent(Int.self, forKey: .moePrefetchAhead) ?? 0
         moeReaders = try c.decodeIfPresent(Int.self, forKey: .moeReaders) ?? 0
