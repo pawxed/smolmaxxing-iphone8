@@ -31,6 +31,8 @@ final class ChatModel: ObservableObject {
     @Published var attachments: [Attachment] = []
     @Published var searchContext: String = ""
     @Published var searchQuery: String = ""
+    @Published var deviceContext: String = ""
+    @Published var deviceLabel: String = ""
 
     private var task: Task<Void, Never>?
     private var engineStarted = false
@@ -77,9 +79,12 @@ final class ChatModel: ObservableObject {
         let s = settings.s
         var args = ["smolchat", "-m", path, "--serve", "8080", "--host", "127.0.0.1",
                     "-t", String(s.threads), "-c", String(s.context), "-b", String(s.ubatch),
+                    "-n", String(s.predict), "--repeat-last", String(s.repeatLast),
                     "--temp", String(s.temperature), "--repeat-penalty", String(s.repeatPenalty)]
         if s.threadsBatch > 0 { args += ["-tb", String(s.threadsBatch)] }
         if s.experts > 0 { args += ["--experts", String(s.experts)] }
+        if s.seed > 0 { args += ["--seed", String(s.seed)] }
+        if s.noThink { args += ["--no-think"] }
         if s.spec > 0 { args += ["--spec", String(s.spec)] }
         if !s.systemPrompt.isEmpty { args += ["-s", s.systemPrompt] }
         if s.moePool > 0 { setenv("GGML_MOE_POOL", String(s.moePool), 1) }
@@ -126,6 +131,8 @@ final class ChatModel: ObservableObject {
         attachments = []
         searchContext = ""
         searchQuery = ""
+        deviceContext = ""
+        deviceLabel = ""
     }
 
     func stop() {
@@ -144,10 +151,38 @@ final class ChatModel: ObservableObject {
                                       text: cut ? String(text.prefix(65536)) : text))
     }
 
+    // Device data collected by the app, attached to the next message as
+    // structured context (same mechanism as search results), never typed
+    // into the user's message.
+    func attachTimeContext() {
+        let now = Date()
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd HH:mm:ss ZZZZ"
+        deviceContext = "[device context: time]\nnow: " + fmt.string(from: now)
+        deviceLabel = "time"
+    }
+
+    func attachCalendarContext() {
+        info = "Reading calendar…"
+        tools.loadToday { [weak self] granted in
+            guard let self = self else { return }
+            self.info = ""
+            if granted {
+                self.deviceContext = self.tools.todayContext()
+                self.deviceLabel = "calendar (today)"
+            } else {
+                self.info = "Calendar access denied (Settings > Privacy)."
+            }
+        }
+    }
+
     func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !(text.isEmpty && attachments.isEmpty && searchContext.isEmpty), !busy else { return }
+        guard !(text.isEmpty && attachments.isEmpty && searchContext.isEmpty && deviceContext.isEmpty), !busy else { return }
         var payload = ""
+        if !deviceContext.isEmpty {
+            payload += deviceContext + "\n\n"
+        }
         if !searchContext.isEmpty {
             payload += "Web search results for \"" + searchQuery + "\":\n" + searchContext + "\n\n"
         }
@@ -156,11 +191,14 @@ final class ChatModel: ObservableObject {
             payload += "\n\n--- file: " + a.name + " ---\n" + a.text + "\n--- end of " + a.name + " ---"
         }
         var shown = text
+        if !deviceContext.isEmpty { shown += (shown.isEmpty ? "" : "\n") + "[device: " + deviceLabel + "]" }
         if !searchContext.isEmpty { shown += (shown.isEmpty ? "" : "\n") + "[search: " + searchQuery + "]" }
         for a in attachments { shown += (shown.isEmpty ? "" : "\n") + "[" + a.name + "]" }
         attachments = []
         searchContext = ""
         searchQuery = ""
+        deviceContext = ""
+        deviceLabel = ""
         input = ""
         messages.append(ChatMessage(role: "user", text: shown))
         messages.append(ChatMessage(role: "assistant", text: "", streaming: true))

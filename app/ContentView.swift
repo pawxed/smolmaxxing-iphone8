@@ -30,9 +30,7 @@ struct ContentView: View {
                         Button { showImporter = true } label: { Label("Attach a text file", systemImage: "paperclip") }
                         Button { model.tavilySearch() } label: { Label("Search the web", systemImage: "magnifyingglass") }
                         Divider()
-                        Button {
-                            model.input = "What time is it? The current time is " + Date().formatted(date: .complete, time: .complete) + "."
-                        } label: { Label("Time", systemImage: "clock") }
+                        Button { model.attachTimeContext() } label: { Label("Attach current time", systemImage: "clock") }
                         Button { model.tools.loadToday(); showCalendar = true } label: { Label("Today's calendar", systemImage: "calendar") }
                         Button { showEventForm = true } label: { Label("New calendar event", systemImage: "calendar.badge.plus") }
                         Button { showReminders = true } label: { Label("Reminders", systemImage: "checklist") }
@@ -87,8 +85,8 @@ struct ContentView: View {
                             Button("Done") { showCalendar = false }
                         }
                         ToolbarItem(placement: .navigationBarTrailing) {
-                            Button("Ask") {
-                                model.input = "Here are my calendar events for today:\n" + model.tools.summary()
+                            Button("Attach to message") {
+                                model.attachCalendarContext()
                                 showCalendar = false
                             }
                         }
@@ -161,9 +159,12 @@ struct ContentView: View {
 
     @ViewBuilder private var composer: some View {
         VStack(spacing: 6) {
-            if !model.attachments.isEmpty || !model.searchContext.isEmpty {
+            if !model.attachments.isEmpty || !model.searchContext.isEmpty || !model.deviceContext.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
+                        if !model.deviceContext.isEmpty {
+                            chip("device: " + model.deviceLabel) { model.deviceContext = ""; model.deviceLabel = "" }
+                        }
                         if !model.searchContext.isEmpty {
                             chip("search: " + model.searchQuery) { model.searchContext = "" }
                         }
@@ -203,7 +204,7 @@ struct ContentView: View {
                     Image(systemName: model.busy ? "stop.fill" : "arrow.up.circle.fill")
                         .font(.title2)
                 }
-                .disabled(!model.busy && model.input.isEmpty && model.attachments.isEmpty && model.searchContext.isEmpty)
+                .disabled(!model.busy && model.input.isEmpty && model.attachments.isEmpty && model.searchContext.isEmpty && model.deviceContext.isEmpty)
             }
             .padding(.horizontal, 12)
             .padding(.top, 4)

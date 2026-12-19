@@ -5,6 +5,10 @@ struct EngineSettings: Codable {
     var threadsBatch: Int = 4
     var context: Int = 1024
     var ubatch: Int = 256
+    var predict: Int = 400
+    var seed: Int = 0
+    var repeatLast: Int = 256
+    var noThink: Bool = false
     var experts: Int = 0
     var spec: Int = 0
     var temperature: Double = 0.7
@@ -20,7 +24,8 @@ struct EngineSettings: Codable {
     var chunkGuided: Bool = true
 
     enum CodingKeys: String, CodingKey {
-        case threads, threadsBatch, context, ubatch, experts, spec, temperature
+        case threads, threadsBatch, context, ubatch, predict, seed, repeatLast, noThink
+        case experts, spec, temperature
         case repeatPenalty, systemPrompt, tavilyKey
         case moePool, moeBias, moePrefetchK, moePrefetchAhead, moeReaders, chunkGuided
     }
@@ -33,6 +38,10 @@ struct EngineSettings: Codable {
         threadsBatch = try c.decodeIfPresent(Int.self, forKey: .threadsBatch) ?? 4
         context = try c.decodeIfPresent(Int.self, forKey: .context) ?? 1024
         ubatch = try c.decodeIfPresent(Int.self, forKey: .ubatch) ?? 256
+        predict = try c.decodeIfPresent(Int.self, forKey: .predict) ?? 400
+        seed = try c.decodeIfPresent(Int.self, forKey: .seed) ?? 0
+        repeatLast = try c.decodeIfPresent(Int.self, forKey: .repeatLast) ?? 256
+        noThink = try c.decodeIfPresent(Bool.self, forKey: .noThink) ?? false
         experts = try c.decodeIfPresent(Int.self, forKey: .experts) ?? 0
         spec = try c.decodeIfPresent(Int.self, forKey: .spec) ?? 0
         temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.7

@@ -16,10 +16,22 @@ final class DeviceTools: ObservableObject {
     }()
 
     func loadToday() {
+        loadToday { _ in }
+    }
+
+    // Asks for calendar permission, then collects today's events from EventKit.
+    // The completion runs on the main queue with whether access was granted.
+    func loadToday(completion: @escaping (Bool) -> Void) {
         store.requestAccess(to: .event) { [weak self] granted, _ in
-            guard let self = self else { return }
+            guard let self = self else {
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
             guard granted else {
-                DispatchQueue.main.async { self.status = "Calendar access denied (Settings > Privacy)." }
+                DispatchQueue.main.async {
+                    self.status = "Calendar access denied (Settings > Privacy)."
+                    completion(false)
+                }
                 return
             }
             let cal = Calendar.current
@@ -27,8 +39,24 @@ final class DeviceTools: ObservableObject {
             let end = cal.date(byAdding: .day, value: 1, to: start) ?? start
             let pred = self.store.predicateForEvents(withStart: start, end: end, calendars: nil)
             let list = self.store.events(matching: pred).sorted { $0.startDate < $1.startDate }
-            DispatchQueue.main.async { self.today = list }
+            DispatchQueue.main.async {
+                self.today = list
+                completion(true)
+            }
         }
+    }
+
+    // Structured context collected from EventKit for the model (not typed by the user).
+    func todayContext() -> String {
+        var lines = ["[device context: calendar, today]"]
+        if today.isEmpty {
+            lines.append("- no events today")
+        }
+        for e in today {
+            let calName = e.calendar?.title ?? "calendar"
+            lines.append("- \(DeviceTools.time.string(from: e.startDate))–\(DeviceTools.time.string(from: e.endDate)) \(e.title ?? "untitled") (\(calName))")
+        }
+        return lines.joined(separator: "\n")
     }
 
     func addEvent(title: String, start: Date) {
