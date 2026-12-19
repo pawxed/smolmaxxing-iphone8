@@ -724,7 +724,16 @@ bool agent_engine::turn(const std::string & user, const piece_fn & emit, std::st
 // fires per generated piece; smolchat_request_stop() aborts generation.
 extern "C" {
 
+static void smolchat_qos_interactive() {
+#if defined(__APPLE__)
+    // mirror main(): without this the calling thread (and the ggml/pager worker
+    // threads it spawns) inherits default QoS and lands on the E-cores
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
+}
+
 void * smolchat_engine_new(int argc, char ** argv, char * errbuf, int errlen) {
+    smolchat_qos_interactive();
     options o;
     if (!parse_args(argc, argv, o)) {
         if (errbuf && errlen > 0) {
@@ -747,6 +756,7 @@ void * smolchat_engine_new(int argc, char ** argv, char * errbuf, int errlen) {
 
 int smolchat_engine_chat(void * eng_, const char * prompt, void (*cb)(const char *, int, void *), void * cctx,
                          char * statsbuf, int statslen) {
+    smolchat_qos_interactive();
     auto * eng = static_cast<agent_engine *>(eng_);
     if (!eng || !prompt) {
         return 0;
