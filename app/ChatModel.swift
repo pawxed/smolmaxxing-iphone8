@@ -84,6 +84,7 @@ final class ChatModel: ObservableObject {
         if s.noThink { args += ["--no-think"] }
         if s.spec > 0 { args += ["--spec", String(s.spec)] }
         if !s.systemPrompt.isEmpty { args += ["-s", s.systemPrompt] }
+        setenv("GGML_MOE_PAGER", "1", 1)
         if s.moePool > 0 { setenv("GGML_MOE_POOL", String(s.moePool), 1) }
         if s.moeBias > 0 { setenv("GGML_MOE_BIAS", String(format: "%g", s.moeBias), 1) }
         if s.moePrefetchK > 0 { setenv("GGML_MOE_PREFETCH_K", String(s.moePrefetchK), 1) }

@@ -38,6 +38,7 @@ struct ContentView: View {
                         HStack(spacing: 4) {
                             Text(model.currentModel.isEmpty ? "SmolChat" : model.currentModel)
                                 .font(.headline)
+                                .minimumScaleFactor(0.7)
                                 .lineLimit(1)
                             if !model.currentModel.isEmpty {
                                 Image(systemName: "chevron.down").font(.caption2)
@@ -231,9 +232,13 @@ struct ContentView: View {
                 }
             }
             if !model.info.isEmpty {
-                Text(model.info).font(.caption).foregroundColor(.secondary)
+                Text(model.info)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
             }
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 Menu {
                     Button { showImporter = true } label: { Label("Attach a text file", systemImage: "paperclip") }
                     Button { model.tavilySearch() } label: { Label("Search the web", systemImage: "magnifyingglass") }

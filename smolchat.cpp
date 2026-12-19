@@ -387,7 +387,9 @@ int main(int argc, char ** argv) {
     }
 
     // The pager's own experiments found these free (no quality change); keep
-    // whatever the user already set in the environment.
+    // whatever the user already set in the environment. GGML_MOE_PAGER only
+    // takes effect on files whose experts come last, so it is safe by default.
+    setenv("GGML_MOE_PAGER", "1", 0);
     setenv("GGML_MOE_PREFETCH", "1", 0);
     setenv("GGML_MOE_LFU", "0.95", 0);
 
