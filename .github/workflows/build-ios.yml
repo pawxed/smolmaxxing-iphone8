@@ -55,11 +55,13 @@ jobs:
           xcrun simctl io "$UDID" screenshot shot.png
           ls -lh shot.png
           xcrun simctl terminate "$UDID" dev.pawxed.smolchat || true
+          sleep 3
           xcrun simctl launch "$UDID" dev.pawxed.smolchat --preview-settings
           sleep 4
           xcrun simctl io "$UDID" screenshot shot-settings.png
           ls -lh shot-settings.png
           xcrun simctl terminate "$UDID" dev.pawxed.smolchat || true
+          sleep 3
           xcrun simctl launch "$UDID" dev.pawxed.smolchat --preview-chat
           sleep 4
           xcrun simctl io "$UDID" screenshot shot-chat.png
