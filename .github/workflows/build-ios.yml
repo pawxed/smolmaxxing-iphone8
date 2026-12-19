@@ -38,3 +38,10 @@ jobs:
           name: smolmaxxing-iphone8
           path: smolmaxxing-iphone8-unsigned.tar.gz
           if-no-files-found: error
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmolChat-unsigned-IPA
+          path: bin/SmolChat-unsigned.ipa
+          if-no-files-found: error

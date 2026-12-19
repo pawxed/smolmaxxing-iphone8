@@ -74,4 +74,23 @@ cp "$BUILD/bin/llama-simple" "$BIN/llama-simple"
 cp "$BUILD/bin/llama-server" "$BIN/llama-server"
 cp "$BUILD/bin/llama-bench" "$BIN/llama-bench"
 
+# The TrollStore app: the same engine serving the chat page to an embedded
+# WKWebView. The model is any .gguf in the app's Documents folder.
+APP_SRC="$HERE/app"
+APP_BUNDLE="$BIN/Payload/SmolChat.app"
+CCFLAGS=(-O2 -DNDEBUG -arch arm64 -isysroot "$SDK" "-miphoneos-version-min=$MIN_IOS" -mcpu=apple-a11)
+rm -rf "$BIN/Payload"
+mkdir -p "$APP_BUNDLE"
+/usr/bin/clang++ "${CXXFLAGS[@]}" -DSMOLCHAT_APP \
+  -I"$SRC/include" -I"$SRC/ggml/include" \
+  -c "$HERE/smolchat.cpp" -o "$BIN/smolchat_main.o"
+/usr/bin/clang "${CCFLAGS[@]}" \
+  -c "$APP_SRC/main.m" -o "$BIN/app_main.o"
+/usr/bin/clang++ "${CXXFLAGS[@]}" \
+  "$BIN/smolchat_main.o" "$BIN/app_main.o" "${LIBS[@]}" \
+  -framework UIKit -framework WebKit -framework Foundation \
+  -o "$APP_BUNDLE/SmolChat"
+cp "$APP_SRC/Info.plist" "$APP_BUNDLE/Info.plist"
+(cd "$BIN" && rm -f SmolChat-unsigned.ipa && zip -q -r SmolChat-unsigned.ipa Payload && ls -lh SmolChat-unsigned.ipa)
+
 file "$BIN"/*

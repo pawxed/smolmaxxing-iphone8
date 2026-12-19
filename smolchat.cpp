@@ -357,7 +357,11 @@ static std::vector<llama_token> spec_lookup(const std::vector<llama_token> & tok
     return draft;
 }
 
+#if defined(SMOLCHAT_APP)
+extern "C" int smolchat_main(int argc, char ** argv) {
+#else
 int main(int argc, char ** argv) {
+#endif
 #if defined(__APPLE__)
     // Ask the scheduler for the performance cores: a background shell or daemon
     // otherwise gets a low QoS and is parked on the efficiency cores.
