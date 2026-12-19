@@ -84,13 +84,29 @@ final class ChatModel: ObservableObject {
         if s.noThink { args += ["--no-think"] }
         if s.spec > 0 { args += ["--spec", String(s.spec)] }
         if !s.systemPrompt.isEmpty { args += ["-s", s.systemPrompt] }
-        setenv("GGML_MOE_PAGER", "1", 1)
+        setenv("GGML_MOE_PAGER", s.moePager ? "1" : "0", 1)
+        setenv("GGML_MOE_PREFETCH", s.moePrefetch ? "1" : "0", 1)
+        setenv("GGML_MOE_LFU", String(format: "%g", s.moeLFU), 1)
         if s.moePool > 0 { setenv("GGML_MOE_POOL", String(s.moePool), 1) }
         if s.moeBias > 0 { setenv("GGML_MOE_BIAS", String(format: "%g", s.moeBias), 1) }
         if s.moePrefetchK > 0 { setenv("GGML_MOE_PREFETCH_K", String(s.moePrefetchK), 1) }
         if s.moePrefetchAhead > 0 { setenv("GGML_MOE_PREFETCH_AHEAD", String(s.moePrefetchAhead), 1) }
         if s.moeReaders > 0 { setenv("GGML_MOE_READERS", String(s.moeReaders), 1) }
         setenv("GGML_CHUNK_GUIDED", s.chunkGuided ? "1" : "0", 1)
+        if s.moeGroups > 0 { setenv("GGML_MOE_GROUPS", String(s.moeGroups), 1) }
+        if s.moeGroupsUsed > 0 { setenv("GGML_MOE_GROUPS_USED", String(s.moeGroupsUsed), 1) }
+        if s.moeKmin > 0 { setenv("GGML_MOE_KMIN", String(s.moeKmin), 1) }
+        if s.moeTopp > 0 { setenv("GGML_MOE_TOPP", String(format: "%g", s.moeTopp), 1) }
+        if s.moeInflight > 0 { setenv("GGML_MOE_PREFETCH_INFLIGHT", String(s.moeInflight), 1) }
+        setenv("GGML_MOE_NOCACHE", s.moeNoCache ? "1" : "0", 1)
+        if s.moeStats { setenv("GGML_MOE_STATS", "1", 1) } else { unsetenv("GGML_MOE_STATS") }
+        if s.moeVerify { setenv("GGML_MOE_VERIFY", "1", 1) } else { unsetenv("GGML_MOE_VERIFY") }
+        if s.moeQ2LutRef { setenv("GGML_MOE_Q2LUT_REF", "1", 1) } else { unsetenv("GGML_MOE_Q2LUT_REF") }
+        if !s.moeTrace.isEmpty { setenv("GGML_MOE_TRACE", s.moeTrace, 1) }
+        setenv("GGML_FA_EPS", String(format: "%g", s.faEps), 1)
+        setenv("GGML_FA_PRUNE", s.faPrune ? "1" : "0", 1)
+        setenv("GGML_Q1_LUT", s.q1Lut ? "1" : "0", 1)
+        setenv("GGML_OPPROF", s.opprof ? "1" : "0", 1)
         info = "Starting the model…"
         let done = DispatchSemaphore(value: 0)
         engineDone = done

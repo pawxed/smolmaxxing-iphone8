@@ -27,6 +27,23 @@ struct EngineSettings: Codable, Equatable {
     var moePrefetchAhead: Int = 0
     var moeReaders: Int = 0
     var chunkGuided: Bool = true
+    var moePager: Bool = true
+    var moePrefetch: Bool = true
+    var moeLFU: Double = 0.95
+    var moeGroups: Int = 0
+    var moeGroupsUsed: Int = 0
+    var moeKmin: Int = 0
+    var moeTopp: Double = 0
+    var moeInflight: Int = 0
+    var moeNoCache: Bool = true
+    var moeStats: Bool = false
+    var moeVerify: Bool = false
+    var moeQ2LutRef: Bool = false
+    var moeTrace: String = ""
+    var faEps: Double = 0.001
+    var faPrune: Bool = true
+    var q1Lut: Bool = true
+    var opprof: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case threads, threadsBatch, context, ubatch, predict, predictEnabled, seed, seedEnabled
@@ -34,6 +51,9 @@ struct EngineSettings: Codable, Equatable {
         case experts, spec, temperature, tempEnabled, repeatPenalty, repeatPenaltyEnabled
         case systemPrompt, tavilyKey
         case moePool, moeBias, moePrefetchK, moePrefetchAhead, moeReaders, chunkGuided
+        case moePager, moePrefetch, moeLFU, moeGroups, moeGroupsUsed, moeKmin, moeTopp
+        case moeInflight, moeNoCache, moeStats, moeVerify, moeQ2LutRef, moeTrace
+        case faEps, faPrune, q1Lut, opprof
     }
 
     init() {}
@@ -65,6 +85,23 @@ struct EngineSettings: Codable, Equatable {
         moePrefetchAhead = try c.decodeIfPresent(Int.self, forKey: .moePrefetchAhead) ?? 0
         moeReaders = try c.decodeIfPresent(Int.self, forKey: .moeReaders) ?? 0
         chunkGuided = try c.decodeIfPresent(Bool.self, forKey: .chunkGuided) ?? true
+        moePager = try c.decodeIfPresent(Bool.self, forKey: .moePager) ?? true
+        moePrefetch = try c.decodeIfPresent(Bool.self, forKey: .moePrefetch) ?? true
+        moeLFU = try c.decodeIfPresent(Double.self, forKey: .moeLFU) ?? 0.95
+        moeGroups = try c.decodeIfPresent(Int.self, forKey: .moeGroups) ?? 0
+        moeGroupsUsed = try c.decodeIfPresent(Int.self, forKey: .moeGroupsUsed) ?? 0
+        moeKmin = try c.decodeIfPresent(Int.self, forKey: .moeKmin) ?? 0
+        moeTopp = try c.decodeIfPresent(Double.self, forKey: .moeTopp) ?? 0
+        moeInflight = try c.decodeIfPresent(Int.self, forKey: .moeInflight) ?? 0
+        moeNoCache = try c.decodeIfPresent(Bool.self, forKey: .moeNoCache) ?? true
+        moeStats = try c.decodeIfPresent(Bool.self, forKey: .moeStats) ?? false
+        moeVerify = try c.decodeIfPresent(Bool.self, forKey: .moeVerify) ?? false
+        moeQ2LutRef = try c.decodeIfPresent(Bool.self, forKey: .moeQ2LutRef) ?? false
+        moeTrace = try c.decodeIfPresent(String.self, forKey: .moeTrace) ?? ""
+        faEps = try c.decodeIfPresent(Double.self, forKey: .faEps) ?? 0.001
+        faPrune = try c.decodeIfPresent(Bool.self, forKey: .faPrune) ?? true
+        q1Lut = try c.decodeIfPresent(Bool.self, forKey: .q1Lut) ?? true
+        opprof = try c.decodeIfPresent(Bool.self, forKey: .opprof) ?? false
     }
 }
 

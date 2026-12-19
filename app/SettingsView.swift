@@ -95,6 +95,46 @@ struct SettingsView: View {
                     Stepper("GGML_MOE_PREFETCH_AHEAD: \(draft.moePrefetchAhead)", value: $draft.moePrefetchAhead, in: 0...4)
                     Stepper("GGML_MOE_READERS: \(draft.moeReaders)", value: $draft.moeReaders, in: 0...8)
                     Toggle("GGML_CHUNK_GUIDED", isOn: $draft.chunkGuided)
+                    Toggle("GGML_MOE_PAGER", isOn: $draft.moePager)
+                    Toggle("GGML_MOE_PREFETCH", isOn: $draft.moePrefetch)
+                    HStack {
+                        Text("GGML_MOE_LFU")
+                        Spacer()
+                        Text(String(format: "%.2f", draft.moeLFU)).foregroundColor(.secondary)
+                    }
+                    Slider(value: $draft.moeLFU, in: 0...1, step: 0.01)
+                    Stepper("GGML_MOE_GROUPS: \(draft.moeGroups == 0 ? "default (8)" : String(draft.moeGroups))",
+                            value: $draft.moeGroups, in: 0...32)
+                    Stepper("GGML_MOE_GROUPS_USED: \(draft.moeGroupsUsed == 0 ? "default (4)" : String(draft.moeGroupsUsed))",
+                            value: $draft.moeGroupsUsed, in: 0...32)
+                    Stepper("GGML_MOE_KMIN: \(draft.moeKmin == 0 ? "default (4)" : String(draft.moeKmin))",
+                            value: $draft.moeKmin, in: 0...16)
+                    HStack {
+                        Text("GGML_MOE_TOPP")
+                        Spacer()
+                        Text(draft.moeTopp == 0 ? "off" : String(format: "%.2f", draft.moeTopp)).foregroundColor(.secondary)
+                    }
+                    Slider(value: $draft.moeTopp, in: 0...1, step: 0.05)
+                    Stepper("GGML_MOE_PREFETCH_INFLIGHT: \(draft.moeInflight == 0 ? "default (48)" : String(draft.moeInflight))",
+                            value: $draft.moeInflight, in: 0...256, step: 8)
+                    Toggle("GGML_MOE_NOCACHE", isOn: $draft.moeNoCache)
+                    Toggle("GGML_MOE_STATS", isOn: $draft.moeStats)
+                    Toggle("GGML_MOE_VERIFY", isOn: $draft.moeVerify)
+                    Toggle("GGML_MOE_Q2LUT_REF", isOn: $draft.moeQ2LutRef)
+                    TextField("GGML_MOE_TRACE (file path)", text: $draft.moeTrace)
+                        .autocapitalization(.none)
+                        .disableAutocorrect(true)
+                }
+                Section("GGML_* (kernels)") {
+                    HStack {
+                        Text("GGML_FA_EPS")
+                        Spacer()
+                        Text(String(format: "%g", draft.faEps)).foregroundColor(.secondary)
+                    }
+                    Slider(value: $draft.faEps, in: 0...0.01, step: 0.0005)
+                    Toggle("GGML_FA_PRUNE", isOn: $draft.faPrune)
+                    Toggle("GGML_Q1_LUT", isOn: $draft.q1Lut)
+                    Toggle("GGML_OPPROF", isOn: $draft.opprof)
                 }
                 Section("System prompt") {
                     TextEditor(text: $draft.systemPrompt)
