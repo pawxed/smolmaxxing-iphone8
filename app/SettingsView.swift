@@ -29,6 +29,20 @@ struct SettingsView: View {
                     }
                     Slider(value: $store.s.repeatPenalty, in: 1.0...1.5, step: 0.05)
                 }
+                Section("Expert pager (GGML_MOE_*, 0 = engine default)") {
+                    Stepper("Pool per layer: \(store.s.moePool == 0 ? "default" : String(store.s.moePool))",
+                            value: $store.s.moePool, in: 0...128, step: 4)
+                    HStack {
+                        Text("Routing bias")
+                        Spacer()
+                        Text(String(format: "%.2f", store.s.moeBias)).foregroundColor(.secondary)
+                    }
+                    Slider(value: $store.s.moeBias, in: 0...0.3, step: 0.01)
+                    Stepper("Prefetch experts: \(store.s.moePrefetchK)", value: $store.s.moePrefetchK, in: 0...16)
+                    Stepper("Prefetch layers ahead: \(store.s.moePrefetchAhead)", value: $store.s.moePrefetchAhead, in: 0...4)
+                    Stepper("Reader threads: \(store.s.moeReaders)", value: $store.s.moeReaders, in: 0...8)
+                    Toggle("Guided matmul scheduling", isOn: $store.s.chunkGuided)
+                }
                 Section("System prompt") {
                     TextEditor(text: $store.s.systemPrompt)
                         .frame(minHeight: 80)

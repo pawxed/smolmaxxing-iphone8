@@ -11,6 +11,41 @@ struct EngineSettings: Codable {
     var repeatPenalty: Double = 1.15
     var systemPrompt: String = ""
     var tavilyKey: String = ""
+    // expert pager (GGML_MOE_*); 0 = engine default
+    var moePool: Int = 0
+    var moeBias: Double = 0
+    var moePrefetchK: Int = 0
+    var moePrefetchAhead: Int = 0
+    var moeReaders: Int = 0
+    var chunkGuided: Bool = true
+
+    enum CodingKeys: String, CodingKey {
+        case threads, threadsBatch, context, ubatch, experts, spec, temperature
+        case repeatPenalty, systemPrompt, tavilyKey
+        case moePool, moeBias, moePrefetchK, moePrefetchAhead, moeReaders, chunkGuided
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        threads = try c.decodeIfPresent(Int.self, forKey: .threads) ?? 2
+        threadsBatch = try c.decodeIfPresent(Int.self, forKey: .threadsBatch) ?? 4
+        context = try c.decodeIfPresent(Int.self, forKey: .context) ?? 1024
+        ubatch = try c.decodeIfPresent(Int.self, forKey: .ubatch) ?? 256
+        experts = try c.decodeIfPresent(Int.self, forKey: .experts) ?? 0
+        spec = try c.decodeIfPresent(Int.self, forKey: .spec) ?? 0
+        temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.7
+        repeatPenalty = try c.decodeIfPresent(Double.self, forKey: .repeatPenalty) ?? 1.15
+        systemPrompt = try c.decodeIfPresent(String.self, forKey: .systemPrompt) ?? ""
+        tavilyKey = try c.decodeIfPresent(String.self, forKey: .tavilyKey) ?? ""
+        moePool = try c.decodeIfPresent(Int.self, forKey: .moePool) ?? 0
+        moeBias = try c.decodeIfPresent(Double.self, forKey: .moeBias) ?? 0
+        moePrefetchK = try c.decodeIfPresent(Int.self, forKey: .moePrefetchK) ?? 0
+        moePrefetchAhead = try c.decodeIfPresent(Int.self, forKey: .moePrefetchAhead) ?? 0
+        moeReaders = try c.decodeIfPresent(Int.self, forKey: .moeReaders) ?? 0
+        chunkGuided = try c.decodeIfPresent(Bool.self, forKey: .chunkGuided) ?? true
+    }
 }
 
 final class SettingsStore: ObservableObject {

@@ -82,6 +82,12 @@ final class ChatModel: ObservableObject {
         if s.experts > 0 { args += ["--experts", String(s.experts)] }
         if s.spec > 0 { args += ["--spec", String(s.spec)] }
         if !s.systemPrompt.isEmpty { args += ["-s", s.systemPrompt] }
+        if s.moePool > 0 { setenv("GGML_MOE_POOL", String(s.moePool), 1) }
+        if s.moeBias > 0 { setenv("GGML_MOE_BIAS", String(format: "%g", s.moeBias), 1) }
+        if s.moePrefetchK > 0 { setenv("GGML_MOE_PREFETCH_K", String(s.moePrefetchK), 1) }
+        if s.moePrefetchAhead > 0 { setenv("GGML_MOE_PREFETCH_AHEAD", String(s.moePrefetchAhead), 1) }
+        if s.moeReaders > 0 { setenv("GGML_MOE_READERS", String(s.moeReaders), 1) }
+        setenv("GGML_CHUNK_GUIDED", s.chunkGuided ? "1" : "0", 1)
         info = "Starting the model…"
         DispatchQueue.global(qos: .userInteractive).async {
             var cArgs = args.map { strdup($0) }

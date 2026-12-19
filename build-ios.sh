@@ -18,15 +18,15 @@ MODE="${1:-all}"   # all = CLI binaries + app, app = IPA only, cli = CLI binarie
 if [[ "$MODE" == "sim" ]]; then
   # UI-only simulator build for CI layout screenshots: no llama.cpp, the engine
   # entry point is a stub, so this is a one-minute Swift build.
-  SDK="${SDK:-$(xcrun --sdk iphonesimulator --show-sdk-path)}"
+  SDK_SIM="$(xcrun --sdk iphonesimulator --show-sdk-path)"
   ARCH="$(uname -m)"
   BIN="$HERE/bin/Sim"
   APP_BUNDLE="$BIN/SmolChat.app"
   mkdir -p "$APP_BUNDLE"
-  SIMFLAGS=(-O2 -arch "$ARCH" -isysroot "$SDK" "-mios-simulator-version-min=$MIN_IOS")
+  SIMFLAGS=(-O2 -arch "$ARCH" -isysroot "$SDK_SIM" "-mios-simulator-version-min=$MIN_IOS")
   printf 'extern "C" int smolchat_main(int, char **) { return 0; }\n' > "$BIN/stub_main.cpp"
   /usr/bin/clang++ "${SIMFLAGS[@]}" -std=c++17 -c "$BIN/stub_main.cpp" -o "$BIN/stub_main.o"
-  /usr/bin/swiftc -target "$ARCH-apple-ios$MIN_IOS-simulator" -sdk "$SDK" -O -module-name SmolChat \
+  /usr/bin/swiftc -target "$ARCH-apple-ios$MIN_IOS-simulator" -sdk "$SDK_SIM" -O -module-name SmolChat \
     -import-objc-header "$HERE/app/Bridging.h" \
     "$HERE/app/SmolChatApp.swift" "$HERE/app/ContentView.swift" "$HERE/app/ChatModel.swift" \
     "$HERE/app/Settings.swift" "$HERE/app/SettingsView.swift" "$HERE/app/DeviceTools.swift" \

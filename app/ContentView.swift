@@ -193,8 +193,9 @@ struct ContentView: View {
                 }
                 .buttonStyle(.bordered)
                 .tint(model.speech.listening ? .red : .accentColor)
-                TextField("Message", text: $model.input, axis: .vertical)
-                    .lineLimit(1...4)
+                TextField("Message", text: $model.input)
+                    .lineLimit(1)
+                    .frame(height: 36)
                     .textFieldStyle(.roundedBorder)
                 Button {
                     if model.busy { model.stop() } else { model.send() }
