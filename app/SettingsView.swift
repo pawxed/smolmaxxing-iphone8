@@ -21,7 +21,10 @@ struct SettingsView: View {
             Form {
                 scopeSection
                 engineSection
+                samplingSection
                 pagerSection
+                pagerSection2
+                pagerSection3
                 kernelsSection
                 promptSection
                 searchSection
@@ -80,6 +83,11 @@ struct SettingsView: View {
             } else {
                 Text("off: random seed every run").font(.caption).foregroundColor(.secondary)
             }
+        }
+    }
+
+    @ViewBuilder private var samplingSection: some View {
+        Section("Engine (sampling)") {
             Toggle("--repeat-last", isOn: $draft.repeatLastEnabled)
             if draft.repeatLastEnabled {
                 Stepper("window: \(draft.repeatLast)", value: $draft.repeatLast, in: 0...1024, step: 16)
@@ -131,6 +139,11 @@ struct SettingsView: View {
             Toggle("GGML_CHUNK_GUIDED", isOn: $draft.chunkGuided)
             Toggle("GGML_MOE_PAGER", isOn: $draft.moePager)
             Toggle("GGML_MOE_PREFETCH", isOn: $draft.moePrefetch)
+        }
+    }
+
+    @ViewBuilder private var pagerSection2: some View {
+        Section("GGML_MOE_* (expert pager, 0 = engine default)") {
             HStack {
                 Text("GGML_MOE_LFU")
                 Spacer()
@@ -151,6 +164,11 @@ struct SettingsView: View {
             Slider(value: $draft.moeTopp, in: 0...1, step: 0.05)
             Stepper("GGML_MOE_PREFETCH_INFLIGHT: \(draft.moeInflight == 0 ? "default (48)" : String(draft.moeInflight))",
                     value: $draft.moeInflight, in: 0...256, step: 8)
+        }
+    }
+
+    @ViewBuilder private var pagerSection3: some View {
+        Section("GGML_MOE_* (expert pager, 0 = engine default)") {
             Toggle("GGML_MOE_NOCACHE", isOn: $draft.moeNoCache)
             Toggle("GGML_MOE_STATS", isOn: $draft.moeStats)
             Toggle("GGML_MOE_VERIFY", isOn: $draft.moeVerify)
