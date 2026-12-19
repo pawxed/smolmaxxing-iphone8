@@ -18,11 +18,13 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <poll.h>
 #include <string>
 #include <vector>
 
@@ -1062,8 +1064,17 @@ static void handle_connection(int fd, const turn_fn & turn, const std::function<
     }
 }
 
+// Set by smolchat_request_stop() (the app's Stop/Switch model): the accept loop
+// polls with a timeout and exits, so the engine can be unloaded and restarted
+// in-process instead of relaunching the app.
+static std::atomic<bool> g_http_stop{ false };
+extern "C" void smolchat_http_stop() {
+    g_http_stop = true;
+}
+
 static int serve_http(const std::string & host, int port, const turn_fn & turn, const std::function<void()> & reset) {
     signal(SIGPIPE, SIG_IGN); // a closed page must not kill the server
+    g_http_stop = false;
 
     const int srv = socket(AF_INET, SOCK_STREAM, 0);
     if (srv < 0) {
@@ -1088,16 +1099,36 @@ static int serve_http(const std::string & host, int port, const turn_fn & turn, 
     printf("smolchat serving on http://%s:%d/\n", host.c_str(), port);
     fflush(stdout);
 
-    while (true) {
+    while (!g_http_stop) {
+        // poll with a timeout so a stop request interrupts accept()
+        pollfd pfd = { srv, POLLIN, 0 };
+        const int pr = poll(&pfd, 1, 200);
+        if (g_http_stop) {
+            break;
+        }
+        if (pr < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            perror("poll");
+            close(srv);
+            return 1;
+        }
+        if (pr == 0 || !(pfd.revents & POLLIN)) {
+            continue;
+        }
         const int fd = accept(srv, nullptr, nullptr);
         if (fd < 0) {
             if (errno == EINTR || errno == ECONNABORTED) {
                 continue;
             }
             perror("accept");
+            close(srv);
             return 1;
         }
         handle_connection(fd, turn, reset);
         close(fd);
     }
+    close(srv);
+    return 0;
 }

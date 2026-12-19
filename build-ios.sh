@@ -24,12 +24,12 @@ if [[ "$MODE" == "sim" ]]; then
   APP_BUNDLE="$BIN/SmolChat.app"
   mkdir -p "$APP_BUNDLE"
   SIMFLAGS=(-O2 -arch "$ARCH" -isysroot "$SDK_SIM" "-mios-simulator-version-min=$MIN_IOS")
-  printf 'extern "C" int smolchat_main(int, char **) { return 0; }\n' > "$BIN/stub_main.cpp"
+  printf 'extern "C" int smolchat_main(int, char **) { return 0; }\nextern "C" void smolchat_request_stop() {}\n' > "$BIN/stub_main.cpp"
   /usr/bin/clang++ "${SIMFLAGS[@]}" -std=c++17 -c "$BIN/stub_main.cpp" -o "$BIN/stub_main.o"
   /usr/bin/swiftc -target "$ARCH-apple-ios$MIN_IOS-simulator" -sdk "$SDK_SIM" -O -module-name SmolChat \
     -import-objc-header "$HERE/app/Bridging.h" \
     "$HERE/app/SmolChatApp.swift" "$HERE/app/ContentView.swift" "$HERE/app/ChatModel.swift" \
-    "$HERE/app/Settings.swift" "$HERE/app/SettingsView.swift" "$HERE/app/DeviceTools.swift" \
+    "$HERE/app/Settings.swift" "$HERE/app/SettingsView.swift" "$HERE/app/DeviceTools.swift" "$HERE/app/History.swift" \
     "$BIN/stub_main.o" \
     -framework SwiftUI -framework UIKit -framework Foundation -lc++ \
     -o "$APP_BUNDLE/SmolChat"
@@ -117,7 +117,7 @@ if [[ "$MODE" != "cli" ]]; then
   /usr/bin/swiftc -target "arm64-apple-ios$MIN_IOS" -sdk "$SDK" -O -module-name SmolChat \
     -import-objc-header "$APP_SRC/Bridging.h" \
     "$APP_SRC/SmolChatApp.swift" "$APP_SRC/ContentView.swift" "$APP_SRC/ChatModel.swift" \
-    "$APP_SRC/Settings.swift" "$APP_SRC/SettingsView.swift" "$APP_SRC/DeviceTools.swift" \
+    "$APP_SRC/Settings.swift" "$APP_SRC/SettingsView.swift" "$APP_SRC/DeviceTools.swift" "$APP_SRC/History.swift" \
     "$BIN/smolchat_main.o" "${LIBS[@]}" \
     -framework SwiftUI -framework UIKit -framework Foundation -lc++ \
     -o "$APP_BUNDLE/SmolChat"

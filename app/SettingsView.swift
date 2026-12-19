@@ -3,57 +3,90 @@ import Darwin
 
 struct SettingsView: View {
     @ObservedObject var store: SettingsStore
+    let modelName: String?
     @Environment(\.dismiss) private var dismiss
+    @State private var draft: EngineSettings
+    @State private var scopeAll = false
+    @State private var syncing = false
+
+    init(store: SettingsStore, modelName: String?) {
+        self.store = store
+        self.modelName = modelName
+        _draft = State(initialValue: store.effective(for: modelName))
+    }
 
     var body: some View {
         NavigationView {
             Form {
+                if let name = modelName {
+                    Section {
+                        Picker("Applies to", selection: $scopeAll) {
+                            Text("This model").tag(false)
+                            Text("All models").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                    } footer: {
+                        Text(scopeAll
+                             ? "Writes the global defaults used by models without their own settings."
+                             : "Only \(name) gets these values; other models keep theirs.")
+                    }
+                }
                 Section("Engine (applies when the model starts)") {
-                    Stepper("-t threads: \(store.s.threads)", value: $store.s.threads, in: 1...6)
-                    Stepper("-tb prompt threads: \(store.s.threadsBatch)", value: $store.s.threadsBatch, in: 0...6)
-                    Stepper("-c context: \(store.s.context)", value: $store.s.context, in: 256...4096, step: 256)
-                    Stepper("-b micro-batch: \(store.s.ubatch)", value: $store.s.ubatch, in: 32...1024, step: 32)
-                    Stepper("-n max tokens: \(store.s.predict)", value: $store.s.predict, in: 32...4096, step: 32)
-                    Stepper("--seed: \(store.s.seed == 0 ? "random" : String(store.s.seed))",
-                            value: $store.s.seed, in: 0...100000, step: 1)
-                    Stepper("--repeat-last: \(store.s.repeatLast)", value: $store.s.repeatLast, in: 0...1024, step: 16)
-                    Toggle("--no-think", isOn: $store.s.noThink)
-                    Stepper("--experts: \(store.s.experts == 0 ? "model default" : String(store.s.experts))",
-                            value: $store.s.experts, in: 0...16)
-                    Stepper("--spec: \(store.s.spec)", value: $store.s.spec, in: 0...8)
-                    HStack {
-                        Text("--temp")
-                        Spacer()
-                        Text(String(format: "%.2f", store.s.temperature)).foregroundColor(.secondary)
+                    Stepper("-t threads: \(draft.threads)", value: $draft.threads, in: 1...6)
+                    Stepper("-tb prompt threads: \(draft.threadsBatch)", value: $draft.threadsBatch, in: 0...6)
+                    Stepper("-c context: \(draft.context)", value: $draft.context, in: 256...4096, step: 256)
+                    Stepper("-b micro-batch: \(draft.ubatch)", value: $draft.ubatch, in: 32...1024, step: 32)
+                    Stepper("-n max tokens: \(draft.predict)", value: $draft.predict, in: 32...4096, step: 32)
+                    Stepper("--seed: \(draft.seed == 0 ? "random" : String(draft.seed))",
+                            value: $draft.seed, in: 0...100000, step: 1)
+                    Stepper("--repeat-last: \(draft.repeatLast)", value: $draft.repeatLast, in: 0...1024, step: 16)
+                    Toggle("--no-think", isOn: $draft.noThink)
+                    Stepper("--experts: \(draft.experts == 0 ? "model default" : String(draft.experts))",
+                            value: $draft.experts, in: 0...16)
+                    Stepper("--spec: \(draft.spec)", value: $draft.spec, in: 0...8)
+                    Toggle("--temp", isOn: $draft.tempEnabled)
+                    if draft.tempEnabled {
+                        HStack {
+                            Text("value")
+                            Spacer()
+                            Text(String(format: "%.2f", draft.temperature)).foregroundColor(.secondary)
+                        }
+                        Slider(value: $draft.temperature, in: 0...1.5, step: 0.05)
+                    } else {
+                        Text("off: greedy sampling (--temp 0)").font(.caption).foregroundColor(.secondary)
                     }
-                    Slider(value: $store.s.temperature, in: 0...1.5, step: 0.05)
-                    HStack {
-                        Text("--repeat-penalty")
-                        Spacer()
-                        Text(String(format: "%.2f", store.s.repeatPenalty)).foregroundColor(.secondary)
+                    Toggle("--repeat-penalty", isOn: $draft.repeatPenaltyEnabled)
+                    if draft.repeatPenaltyEnabled {
+                        HStack {
+                            Text("value")
+                            Spacer()
+                            Text(String(format: "%.2f", draft.repeatPenalty)).foregroundColor(.secondary)
+                        }
+                        Slider(value: $draft.repeatPenalty, in: 1.0...1.5, step: 0.05)
+                    } else {
+                        Text("off: no penalty (--repeat-penalty 1.0)").font(.caption).foregroundColor(.secondary)
                     }
-                    Slider(value: $store.s.repeatPenalty, in: 1.0...1.5, step: 0.05)
                 }
                 Section("GGML_MOE_* (expert pager, 0 = engine default)") {
-                    Stepper("GGML_MOE_POOL: \(store.s.moePool == 0 ? "default" : String(store.s.moePool))",
-                            value: $store.s.moePool, in: 0...128, step: 4)
+                    Stepper("GGML_MOE_POOL: \(draft.moePool == 0 ? "default" : String(draft.moePool))",
+                            value: $draft.moePool, in: 0...128, step: 4)
                     HStack {
                         Text("GGML_MOE_BIAS")
                         Spacer()
-                        Text(String(format: "%.2f", store.s.moeBias)).foregroundColor(.secondary)
+                        Text(String(format: "%.2f", draft.moeBias)).foregroundColor(.secondary)
                     }
-                    Slider(value: $store.s.moeBias, in: 0...0.3, step: 0.01)
-                    Stepper("GGML_MOE_PREFETCH_K: \(store.s.moePrefetchK)", value: $store.s.moePrefetchK, in: 0...16)
-                    Stepper("GGML_MOE_PREFETCH_AHEAD: \(store.s.moePrefetchAhead)", value: $store.s.moePrefetchAhead, in: 0...4)
-                    Stepper("GGML_MOE_READERS: \(store.s.moeReaders)", value: $store.s.moeReaders, in: 0...8)
-                    Toggle("GGML_CHUNK_GUIDED", isOn: $store.s.chunkGuided)
+                    Slider(value: $draft.moeBias, in: 0...0.3, step: 0.01)
+                    Stepper("GGML_MOE_PREFETCH_K: \(draft.moePrefetchK)", value: $draft.moePrefetchK, in: 0...16)
+                    Stepper("GGML_MOE_PREFETCH_AHEAD: \(draft.moePrefetchAhead)", value: $draft.moePrefetchAhead, in: 0...4)
+                    Stepper("GGML_MOE_READERS: \(draft.moeReaders)", value: $draft.moeReaders, in: 0...8)
+                    Toggle("GGML_CHUNK_GUIDED", isOn: $draft.chunkGuided)
                 }
                 Section("System prompt") {
-                    TextEditor(text: $store.s.systemPrompt)
+                    TextEditor(text: $draft.systemPrompt)
                         .frame(minHeight: 80)
                 }
                 Section("Web search (Tavily)") {
-                    SecureField("API key", text: $store.s.tavilyKey)
+                    SecureField("API key", text: $draft.tavilyKey)
                 }
                 Section {
                     Button("Apply and relaunch") {
@@ -61,13 +94,23 @@ struct SettingsView: View {
                     }
                     .foregroundColor(.red)
                 } footer: {
-                    Text("The engine only reads these at launch, so the app has to restart for changes to apply.")
+                    Text("Values apply when a model starts. Stop the model from the title menu (or switch models) to reapply — no relaunch needed.")
                 }
             }
             .navigationTitle("Settings")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Done") { dismiss() }
+                }
+            }
+            .onChange(of: scopeAll) { _ in
+                syncing = true
+                draft = scopeAll ? store.globalS : store.effective(for: modelName)
+                syncing = false
+            }
+            .onChange(of: draft) { _ in
+                if !syncing {
+                    store.set(draft, scopeAll: scopeAll, model: modelName)
                 }
             }
         }

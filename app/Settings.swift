@@ -1,6 +1,6 @@
 import Foundation
 
-struct EngineSettings: Codable {
+struct EngineSettings: Codable, Equatable {
     var threads: Int = 2
     var threadsBatch: Int = 4
     var context: Int = 1024
@@ -12,7 +12,9 @@ struct EngineSettings: Codable {
     var experts: Int = 0
     var spec: Int = 0
     var temperature: Double = 0.7
+    var tempEnabled: Bool = true
     var repeatPenalty: Double = 1.15
+    var repeatPenaltyEnabled: Bool = true
     var systemPrompt: String = ""
     var tavilyKey: String = ""
     // expert pager (GGML_MOE_*); 0 = engine default
@@ -25,8 +27,8 @@ struct EngineSettings: Codable {
 
     enum CodingKeys: String, CodingKey {
         case threads, threadsBatch, context, ubatch, predict, seed, repeatLast, noThink
-        case experts, spec, temperature
-        case repeatPenalty, systemPrompt, tavilyKey
+        case experts, spec, temperature, tempEnabled, repeatPenalty, repeatPenaltyEnabled
+        case systemPrompt, tavilyKey
         case moePool, moeBias, moePrefetchK, moePrefetchAhead, moeReaders, chunkGuided
     }
 
@@ -45,7 +47,9 @@ struct EngineSettings: Codable {
         experts = try c.decodeIfPresent(Int.self, forKey: .experts) ?? 0
         spec = try c.decodeIfPresent(Int.self, forKey: .spec) ?? 0
         temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.7
+        tempEnabled = try c.decodeIfPresent(Bool.self, forKey: .tempEnabled) ?? true
         repeatPenalty = try c.decodeIfPresent(Double.self, forKey: .repeatPenalty) ?? 1.15
+        repeatPenaltyEnabled = try c.decodeIfPresent(Bool.self, forKey: .repeatPenaltyEnabled) ?? true
         systemPrompt = try c.decodeIfPresent(String.self, forKey: .systemPrompt) ?? ""
         tavilyKey = try c.decodeIfPresent(String.self, forKey: .tavilyKey) ?? ""
         moePool = try c.decodeIfPresent(Int.self, forKey: .moePool) ?? 0
@@ -57,25 +61,52 @@ struct EngineSettings: Codable {
     }
 }
 
+// Settings are per-model by default: each model file keeps its own values,
+// with one global set as the fallback for models that have none.
 final class SettingsStore: ObservableObject {
-    private static let key = "engine.settings.v1"
+    private static let globalKey = "engine.settings.global.v1"
+    private static let perModelKey = "engine.settings.permodel.v1"
+    private static let legacyKey = "engine.settings.v1"
 
-    @Published var s: EngineSettings {
-        didSet { persist() }
-    }
+    @Published var globalS: EngineSettings
+    @Published var perModel: [String: EngineSettings]
 
     init() {
-        var v = EngineSettings()
-        if let data = UserDefaults.standard.data(forKey: Self.key),
-           let d = try? JSONDecoder().decode(EngineSettings.self, from: data) {
-            v = d
+        var g = EngineSettings()
+        for key in [Self.globalKey, Self.legacyKey] {
+            if let data = UserDefaults.standard.data(forKey: key),
+               let d = try? JSONDecoder().decode(EngineSettings.self, from: data) {
+                g = d
+                break
+            }
         }
-        s = v
+        globalS = g
+        if let data = UserDefaults.standard.data(forKey: Self.perModelKey),
+           let d = try? JSONDecoder().decode([String: EngineSettings].self, from: data) {
+            perModel = d
+        } else {
+            perModel = [:]
+        }
     }
 
-    private func persist() {
-        if let data = try? JSONEncoder().encode(s) {
-            UserDefaults.standard.set(data, forKey: Self.key)
+    func effective(for model: String?) -> EngineSettings {
+        if let m = model, let s = perModel[m] {
+            return s
+        }
+        return globalS
+    }
+
+    func set(_ s: EngineSettings, scopeAll: Bool, model: String?) {
+        if scopeAll || model == nil {
+            globalS = s
+            if let data = try? JSONEncoder().encode(s) {
+                UserDefaults.standard.set(data, forKey: Self.globalKey)
+            }
+        } else {
+            perModel[model!] = s
+            if let data = try? JSONEncoder().encode(perModel) {
+                UserDefaults.standard.set(data, forKey: Self.perModelKey)
+            }
         }
     }
 }

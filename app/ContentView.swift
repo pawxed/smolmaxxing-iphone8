@@ -8,6 +8,8 @@ struct ContentView: View {
     @State private var showCalendar = false
     @State private var showReminders = false
     @State private var showImporter = false
+    @State private var showHistory = false
+    @State private var showModelActions = false
     @State private var eventTitle = ""
     @State private var eventDate = Date()
     @State private var reminderTitle = ""
@@ -18,12 +20,32 @@ struct ContentView: View {
                 chat
                 composer
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle("SmolChat")
-            .navigationBarTitleDisplayMode(.inline)
+            .background(Color(.systemBackground))
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
+                ToolbarItem(placement: .principal) {
+                    Button {
+                        if model.currentModel.isEmpty {
+                            model.discover()
+                        } else {
+                            showModelActions = true
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(model.currentModel.isEmpty ? "SmolChat" : model.currentModel)
+                                .font(.headline)
+                                .lineLimit(1)
+                            if !model.currentModel.isEmpty {
+                                Image(systemName: "chevron.down").font(.caption2)
+                            }
+                        }
+                    }
+                    .foregroundColor(.primary)
+                }
+                ToolbarItemGroup(placement: .navigationBarLeading) {
                     Button("New") { model.reset() }
+                    Button { showHistory = true } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                    }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
@@ -41,11 +63,53 @@ struct ContentView: View {
                     }
                 }
             }
-            .onAppear { model.discover() }
+            .confirmationDialog(model.currentModel, isPresented: $showModelActions, titleVisibility: .visible) {
+                Button("Switch model") { model.stopEngine(thenSwitch: true) }
+                Button("Stop model", role: .destructive) { model.stopEngine(thenSwitch: false) }
+                Button("Cancel", role: .cancel) {}
+            }
+            .onAppear {
+                model.discover()
+                if ProcessInfo.processInfo.arguments.contains("--preview-settings") {
+                    showSettings = true
+                }
+            }
             .sheet(isPresented: $model.showPicker) {
                 ModelPicker(models: model.models) { model.startEngine(model: $0) }
             }
-            .sheet(isPresented: $showSettings) { SettingsView(store: model.settings) }
+            .sheet(isPresented: $showSettings) {
+                SettingsView(store: model.settings,
+                             modelName: model.currentModel.isEmpty ? nil : model.currentModel)
+            }
+            .sheet(isPresented: $showHistory) {
+                NavigationView {
+                    Group {
+                        if model.history.sessions.isEmpty {
+                            Text("No saved chats yet.")
+                                .foregroundColor(.secondary)
+                        } else {
+                            List(model.history.sessions) { s in
+                                Button {
+                                    model.loadSession(s.id)
+                                    showHistory = false
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(s.title).lineLimit(1)
+                                        Text(s.model + " · " + s.updated.formatted(date: .abbreviated, time: .shortened))
+                                            .font(.caption).foregroundColor(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .navigationTitle("History")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { showHistory = false }
+                        }
+                    }
+                }
+            }
             .sheet(isPresented: $showEventForm) {
                 NavigationView {
                     Form {
@@ -191,19 +255,24 @@ struct ContentView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 Button { model.speech.toggle() } label: {
                     Image(systemName: model.speech.listening ? "mic.fill" : "mic")
+                        .font(.title3)
                 }
-                .buttonStyle(.bordered)
                 .tint(model.speech.listening ? .red : .accentColor)
-                TextField("Message", text: $model.input)
-                    .lineLimit(1)
-                    .frame(height: 36)
-                    .textFieldStyle(.roundedBorder)
+                TextField("Message", text: $model.input, axis: .vertical)
+                    .lineLimit(1...5)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color(.secondarySystemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(Color(.separator), lineWidth: 0.5))
                 Button {
                     if model.busy { model.stop() } else { model.send() }
                 } label: {
-                    Image(systemName: model.busy ? "stop.fill" : "arrow.up.circle.fill")
+                    Image(systemName: model.busy ? "stop.circle.fill" : "arrow.up.circle.fill")
                         .font(.title2)
                 }
+                .tint(model.busy || !(model.input.isEmpty && model.attachments.isEmpty && model.searchContext.isEmpty && model.deviceContext.isEmpty) ? .accentColor : .secondary)
                 .disabled(!model.busy && model.input.isEmpty && model.attachments.isEmpty && model.searchContext.isEmpty && model.deviceContext.isEmpty)
             }
             .padding(.horizontal, 12)

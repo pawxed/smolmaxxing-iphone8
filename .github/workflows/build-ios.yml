@@ -54,10 +54,17 @@ jobs:
           sleep 8
           xcrun simctl io "$UDID" screenshot shot.png
           ls -lh shot.png
+          xcrun simctl terminate "$UDID" dev.pawxed.smolchat || true
+          xcrun simctl launch "$UDID" dev.pawxed.smolchat --preview-settings
+          sleep 4
+          xcrun simctl io "$UDID" screenshot shot-settings.png
+          ls -lh shot-settings.png
 
       - name: Upload screenshot
         uses: actions/upload-artifact@v4
         with:
           name: layout-screenshot
-          path: shot.png
+          path: |
+            shot.png
+            shot-settings.png
           if-no-files-found: error

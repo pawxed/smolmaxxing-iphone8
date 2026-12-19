@@ -21,6 +21,7 @@ final class ChatModel: ObservableObject {
     let tools = DeviceTools()
     let speech = SpeechInput()
     let speaker = Speaker()
+    let history = HistoryStore()
 
     @Published var messages: [ChatMessage] = []
     @Published var input: String = ""
@@ -33,9 +34,12 @@ final class ChatModel: ObservableObject {
     @Published var searchQuery: String = ""
     @Published var deviceContext: String = ""
     @Published var deviceLabel: String = ""
+    @Published var currentModel: String = ""
 
     private var task: Task<Void, Never>?
     private var engineStarted = false
+    private var engineDone: DispatchSemaphore?
+    private var currentSessionID: UUID?
     private var speakNext = false
     private var bag: Set<AnyCancellable> = []
 
@@ -54,13 +58,18 @@ final class ChatModel: ObservableObject {
         // nested observable objects: redraw the chat when they change
         speech.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
         tools.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
+        history.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
+    }
+
+    func refreshModels() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: docs.path)) ?? []
+        models = files.filter { $0.lowercased().hasSuffix(".gguf") }.sorted()
     }
 
     func discover() {
         guard !engineStarted else { return }
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: docs.path)) ?? []
-        models = files.filter { $0.lowercased().hasSuffix(".gguf") }.sorted()
+        refreshModels()
         if models.isEmpty {
             info = "No model. Copy a .gguf into SmolChat's folder with the Files app, then reopen."
         } else if models.count == 1 {
@@ -76,11 +85,13 @@ final class ChatModel: ObservableObject {
         showPicker = false
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let path = docs.appendingPathComponent(name).path
-        let s = settings.s
+        let s = settings.effective(for: name)
+        currentModel = name
         var args = ["smolchat", "-m", path, "--serve", "8080", "--host", "127.0.0.1",
                     "-t", String(s.threads), "-c", String(s.context), "-b", String(s.ubatch),
                     "-n", String(s.predict), "--repeat-last", String(s.repeatLast),
-                    "--temp", String(s.temperature), "--repeat-penalty", String(s.repeatPenalty)]
+                    "--temp", s.tempEnabled ? String(s.temperature) : "0",
+                    "--repeat-penalty", s.repeatPenaltyEnabled ? String(s.repeatPenalty) : "1.0"]
         if s.threadsBatch > 0 { args += ["-tb", String(s.threadsBatch)] }
         if s.experts > 0 { args += ["--experts", String(s.experts)] }
         if s.seed > 0 { args += ["--seed", String(s.seed)] }
@@ -94,12 +105,69 @@ final class ChatModel: ObservableObject {
         if s.moeReaders > 0 { setenv("GGML_MOE_READERS", String(s.moeReaders), 1) }
         setenv("GGML_CHUNK_GUIDED", s.chunkGuided ? "1" : "0", 1)
         info = "Starting the model…"
+        let done = DispatchSemaphore(value: 0)
+        engineDone = done
         DispatchQueue.global(qos: .userInteractive).async {
             var cArgs = args.map { strdup($0) }
             cArgs.append(nil)
             _ = smolchat_main(Int32(args.count), &cArgs)
+            done.signal()
         }
         waitForServer(300)
+    }
+
+    // Stops the in-process engine (generation aborted, server loop ended, model
+    // freed) and optionally opens the model picker afterwards — no relaunch.
+    func stopEngine(thenSwitch: Bool) {
+        guard engineStarted else {
+            if thenSwitch {
+                refreshModels()
+                showPicker = true
+            }
+            return
+        }
+        info = "Stopping model…"
+        task?.cancel()
+        smolchat_request_stop()
+        let done = engineDone
+        DispatchQueue.global().async {
+            _ = done?.wait(timeout: .now() + 15)
+            DispatchQueue.main.async {
+                self.engineStarted = false
+                self.engineDone = nil
+                self.currentModel = ""
+                self.busy = false
+                self.info = ""
+                if thenSwitch {
+                    self.refreshModels()
+                    self.showPicker = true
+                }
+            }
+        }
+    }
+
+    func saveCurrentSession() {
+        guard !messages.isEmpty else { return }
+        let now = Date()
+        let id = currentSessionID ?? UUID()
+        currentSessionID = id
+        let stored = messages.map { StoredMessage(role: $0.role, text: $0.text, stats: $0.stats) }
+        history.upsert(ChatSession(id: id, model: currentModel, messages: stored, created: now, updated: now))
+    }
+
+    func loadSession(_ id: UUID) {
+        guard let sess = history.sessions.first(where: { $0.id == id }) else { return }
+        saveCurrentSession()
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:8080/reset")!)
+        req.httpMethod = "POST"
+        req.setValue("1", forHTTPHeaderField: "X-Smolchat")
+        URLSession.shared.dataTask(with: req).resume()
+        messages = sess.messages.map { m in
+            var c = ChatMessage(role: m.role, text: m.text)
+            c.stats = m.stats
+            return c
+        }
+        currentSessionID = id
     }
 
     private func waitForServer(_ tries: Int) {
@@ -123,6 +191,8 @@ final class ChatModel: ObservableObject {
 
     func reset() {
         guard !busy else { return }
+        saveCurrentSession()
+        currentSessionID = nil
         var req = URLRequest(url: URL(string: "http://127.0.0.1:8080/reset")!)
         req.httpMethod = "POST"
         req.setValue("1", forHTTPHeaderField: "X-Smolchat")
@@ -208,7 +278,7 @@ final class ChatModel: ObservableObject {
     }
 
     func tavilySearch() {
-        let key = settings.s.tavilyKey.trimmingCharacters(in: .whitespaces)
+        let key = settings.effective(for: currentModel.isEmpty ? nil : currentModel).tavilyKey.trimmingCharacters(in: .whitespaces)
         let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else {
             info = "Type what to search for first."
@@ -314,5 +384,6 @@ final class ChatModel: ObservableObject {
         }
         speakNext = false
         busy = false
+        saveCurrentSession()
     }
 }

@@ -19,6 +19,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <clocale>
 #include <cstdio>
 #include <cmath>
@@ -357,11 +358,21 @@ static std::vector<llama_token> spec_lookup(const std::vector<llama_token> & tok
     return draft;
 }
 
+// Stop request from the app (Stop / Switch model): aborts generation through
+// the context abort callback and ends the HTTP loop, so main() returns and the
+// model can be unloaded and another one loaded in the same process.
+static std::atomic<bool> g_engine_stop{ false };
+extern "C" void smolchat_request_stop() {
+    g_engine_stop = true;
+    smolchat_http_stop();
+}
+
 #if defined(SMOLCHAT_APP)
 extern "C" int smolchat_main(int argc, char ** argv) {
 #else
 int main(int argc, char ** argv) {
 #endif
+    g_engine_stop = false;
 #if defined(__APPLE__)
     // Ask the scheduler for the performance cores: a background shell or daemon
     // otherwise gets a low QoS and is parked on the efficiency cores.
@@ -429,6 +440,7 @@ int main(int argc, char ** argv) {
     ctx_params.n_ubatch        = std::min(o.n_ubatch, o.n_ctx);
     ctx_params.n_threads       = o.n_threads;
     ctx_params.n_threads_batch = o.n_threads_batch > 0 ? o.n_threads_batch : o.n_threads;
+    ctx_params.abort_callback = [](void *) { return g_engine_stop.load(); };
     llama_context * ctx = llama_init_from_model(model, ctx_params);
     if (!ctx) {
         fprintf(stderr, "error: failed to create the context\n");
@@ -695,7 +707,12 @@ int main(int argc, char ** argv) {
     };
 
     if (o.port > 0) {
-        return serve_http(o.host, o.port, run_turn, reset_chat);
+        const int rc = serve_http(o.host, o.port, run_turn, reset_chat);
+        llama_batch_ext_free(batch);
+        llama_free(ctx);
+        llama_model_free(model);
+        llama_backend_free();
+        return rc;
     }
 
     printf("smolchat ready. /reset clears the conversation, /quit exits.\n");
