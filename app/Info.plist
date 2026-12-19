@@ -49,10 +49,6 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Speak your message instead of typing it.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Turns your speech into a chat message.</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>Reads and adds the calendar events you ask for.</string>
 	<key>NSRemindersUsageDescription</key>

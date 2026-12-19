@@ -1,7 +1,5 @@
 import Foundation
 import EventKit
-import AVFoundation
-import Speech
 
 final class DeviceTools: ObservableObject {
     private let store = EKEventStore()
@@ -115,78 +113,3 @@ final class DeviceTools: ObservableObject {
     }
 }
 
-final class SpeechInput: ObservableObject {
-    @Published var listening = false
-    @Published var transcript = ""
-    var onText: ((String) -> Void)?
-    var onStop: (() -> Void)?
-
-    private let recognizer = SFSpeechRecognizer()
-    private let engine = AVAudioEngine()
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var task: SFSpeechRecognitionTask?
-
-    func toggle() {
-        if listening { stop() } else { start() }
-    }
-
-    private func start() {
-        SFSpeechRecognizer.requestAuthorization { [weak self] status in
-            guard status == .authorized else { return }
-            AVAudioSession.sharedInstance().requestRecordPermission { ok in
-                guard ok else { return }
-                DispatchQueue.main.async { self?.begin() }
-            }
-        }
-    }
-
-    private func begin() {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.record, mode: .measurement, options: .duckOthers)
-        try? session.setActive(true, options: .notifyOthersOnDeactivation)
-        request = SFSpeechAudioBufferRecognitionRequest()
-        request?.shouldReportPartialResults = true
-        let node = engine.inputNode
-        node.installTap(onBus: 0, bufferSize: 1024, format: node.outputFormat(forBus: 0)) { [weak self] buf, _ in
-            self?.request?.append(buf)
-        }
-        engine.prepare()
-        try? engine.start()
-        listening = true
-        if let req = request {
-            task = recognizer?.recognitionTask(with: req) { [weak self] result, _ in
-                guard let self = self, let r = result else { return }
-                let text = r.bestTranscription.formattedString
-                DispatchQueue.main.async {
-                    self.transcript = text
-                    self.onText?(text)
-                }
-            }
-        }
-    }
-
-    func stop() {
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        request?.endAudio()
-        task?.cancel()
-        request = nil
-        task = nil
-        try? AVAudioSession.sharedInstance().setActive(false)
-        listening = false
-        onStop?()
-    }
-}
-
-final class Speaker {
-    private let synth = AVSpeechSynthesizer()
-
-    func speak(_ text: String) {
-        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
-        let u = AVSpeechUtterance(string: text)
-        u.rate = AVSpeechUtteranceDefaultSpeechRate
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
-        try? AVAudioSession.sharedInstance().setActive(true)
-        synth.speak(u)
-    }
-}

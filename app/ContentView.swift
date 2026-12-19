@@ -232,16 +232,6 @@ struct ContentView: View {
             if !model.info.isEmpty {
                 Text(model.info).font(.caption).foregroundColor(.secondary)
             }
-            if model.speech.listening {
-                HStack(spacing: 6) {
-                    Circle().fill(Color.red).frame(width: 8, height: 8)
-                    Text(model.speech.transcript.isEmpty ? "Listening…" : model.speech.transcript)
-                        .font(.caption)
-                        .lineLimit(2)
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-            }
             HStack(alignment: .bottom, spacing: 8) {
                 Menu {
                     Button { showImporter = true } label: { Label("Attach a text file", systemImage: "paperclip") }
@@ -258,11 +248,6 @@ struct ContentView: View {
                         .font(.title3)
                 }
                 .tint(.accentColor)
-                Button { model.speech.toggle() } label: {
-                    Image(systemName: model.speech.listening ? "mic.fill" : "mic")
-                        .font(.title3)
-                }
-                .tint(model.speech.listening ? .red : .accentColor)
                 TextField("Message", text: $model.input)
                     .lineLimit(1)
                     .padding(.horizontal, 12)
