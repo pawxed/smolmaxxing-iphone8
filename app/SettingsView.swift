@@ -1,17 +1,18 @@
 import SwiftUI
-import Darwin
 
 struct SettingsView: View {
     @ObservedObject var store: SettingsStore
     let modelName: String?
+    var onReload: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var draft: EngineSettings
     @State private var scopeAll = false
     @State private var syncing = false
 
-    init(store: SettingsStore, modelName: String?) {
+    init(store: SettingsStore, modelName: String?, onReload: (() -> Void)? = nil) {
         self.store = store
         self.modelName = modelName
+        self.onReload = onReload
         _draft = State(initialValue: store.effective(for: modelName))
     }
 
@@ -102,13 +103,15 @@ struct SettingsView: View {
                 Section("Web search (Tavily)") {
                     SecureField("API key", text: $draft.tavilyKey)
                 }
-                Section {
-                    Button("Apply and relaunch") {
-                        exit(0)
+                if onReload != nil {
+                    Section {
+                        Button("Reload model with new settings") {
+                            onReload?()
+                            dismiss()
+                        }
+                    } footer: {
+                        Text("Stops the current model and starts it again with these values. Applies when a model starts; use the title menu to stop or switch models.")
                     }
-                    .foregroundColor(.red)
-                } footer: {
-                    Text("Values apply when a model starts. Stop the model from the title menu (or switch models) to reapply — no relaunch needed.")
                 }
             }
             .navigationTitle("Settings")

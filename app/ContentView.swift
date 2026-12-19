@@ -68,7 +68,8 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView(store: model.settings,
-                             modelName: model.currentModel.isEmpty ? nil : model.currentModel)
+                             modelName: model.currentModel.isEmpty ? nil : model.currentModel,
+                             onReload: model.currentModel.isEmpty ? nil : { model.reloadEngine() })
             }
             .sheet(isPresented: $showHistory) {
                 NavigationView {

@@ -104,12 +104,13 @@ final class ChatModel: ObservableObject {
 
     // Stops the in-process engine (generation aborted, server loop ended, model
     // freed) and optionally opens the model picker afterwards — no relaunch.
-    func stopEngine(thenSwitch: Bool) {
+    func stopEngine(thenSwitch: Bool, onStopped: (() -> Void)? = nil) {
         guard engineStarted else {
             if thenSwitch {
                 refreshModels()
                 showPicker = true
             }
+            onStopped?()
             return
         }
         info = "Stopping model…"
@@ -128,7 +129,18 @@ final class ChatModel: ObservableObject {
                     self.refreshModels()
                     self.showPicker = true
                 }
+                onStopped?()
             }
+        }
+    }
+
+    // Reloads the current model in-process with the latest settings
+    // (no app relaunch): stop the engine, then start it again.
+    func reloadEngine() {
+        guard !currentModel.isEmpty else { return }
+        let name = currentModel
+        stopEngine(thenSwitch: false) { [weak self] in
+            self?.startEngine(model: name)
         }
     }
 
