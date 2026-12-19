@@ -47,24 +47,13 @@ struct ContentView: View {
                     .foregroundColor(.primary)
                 }
                 ToolbarItemGroup(placement: .navigationBarLeading) {
-                    Button("New") { model.reset() }
                     Button { showHistory = true } label: {
                         Image(systemName: "clock.arrow.circlepath")
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Menu {
-                        Button { showImporter = true } label: { Label("Attach a text file", systemImage: "paperclip") }
-                        Button { model.tavilySearch() } label: { Label("Search the web", systemImage: "magnifyingglass") }
-                        Divider()
-                        Button { model.attachTimeContext() } label: { Label("Attach current time", systemImage: "clock") }
-                        Button { model.tools.loadToday(); showCalendar = true } label: { Label("Today's calendar", systemImage: "calendar") }
-                        Button { showEventForm = true } label: { Label("New calendar event", systemImage: "calendar.badge.plus") }
-                        Button { showReminders = true } label: { Label("Reminders", systemImage: "checklist") }
-                        Divider()
-                        Button { showSettings = true } label: { Label("Settings", systemImage: "gear") }
-                    } label: {
-                        Image(systemName: "plus")
+                    Button { model.reset() } label: {
+                        Image(systemName: "square.and.pencil")
                     }
                 }
             }
@@ -254,6 +243,21 @@ struct ContentView: View {
                 .padding(.horizontal, 12)
             }
             HStack(alignment: .bottom, spacing: 8) {
+                Menu {
+                    Button { showImporter = true } label: { Label("Attach a text file", systemImage: "paperclip") }
+                    Button { model.tavilySearch() } label: { Label("Search the web", systemImage: "magnifyingglass") }
+                    Divider()
+                    Button { model.attachTimeContext() } label: { Label("Attach current time", systemImage: "clock") }
+                    Button { model.tools.loadToday(); showCalendar = true } label: { Label("Today's calendar", systemImage: "calendar") }
+                    Button { showEventForm = true } label: { Label("New calendar event", systemImage: "calendar.badge.plus") }
+                    Button { showReminders = true } label: { Label("Reminders", systemImage: "checklist") }
+                    Divider()
+                    Button { showSettings = true } label: { Label("Settings", systemImage: "gear") }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.title3)
+                }
+                .tint(.accentColor)
                 Button { model.speech.toggle() } label: {
                     Image(systemName: model.speech.listening ? "mic.fill" : "mic")
                         .font(.title3)
