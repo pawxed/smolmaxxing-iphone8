@@ -174,8 +174,6 @@ struct SettingsView: View {
             Toggle("GGML_MOE_VERIFY", isOn: $draft.moeVerify)
             Toggle("GGML_MOE_Q2LUT_REF", isOn: $draft.moeQ2LutRef)
             TextField("GGML_MOE_TRACE (file path)", text: $draft.moeTrace)
-                .textInputAutocapitalization(.never)
-                .disableAutocorrect(true)
         } header: {
             Text("GGML_MOE_* (expert pager, 0 = engine default)")
         }
