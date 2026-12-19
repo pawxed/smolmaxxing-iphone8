@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <clocale>
 #include <cstdio>
 #include <cmath>
@@ -367,113 +368,123 @@ extern "C" void smolchat_request_stop() {
     smolchat_http_stop();
 }
 
-#if defined(SMOLCHAT_APP)
-extern "C" int smolchat_main(int argc, char ** argv) {
-#else
-int main(int argc, char ** argv) {
-#endif
-    g_engine_stop = false;
-#if defined(__APPLE__)
-    // Ask the scheduler for the performance cores: a background shell or daemon
-    // otherwise gets a low QoS and is parked on the efficiency cores.
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-#endif
-    std::setlocale(LC_NUMERIC, "C");
-
+// One loaded model with its conversation state, shared by the terminal chat,
+// the HTTP server, and the app's direct C API.
+struct agent_engine {
     options o;
-    if (!parse_args(argc, argv, o)) {
-        usage(argv[0]);
-        return 1;
-    }
-
-    // The pager's own experiments found these free (no quality change); keep
-    // whatever the user already set in the environment. GGML_MOE_PAGER only
-    // takes effect on files whose experts come last, so it is safe by default.
-    setenv("GGML_MOE_PAGER", "1", 0);
-    setenv("GGML_MOE_PREFETCH", "1", 0);
-    setenv("GGML_MOE_LFU", "0.95", 0);
-
-    const bool tty = isatty(STDOUT_FILENO);
-    const char * c_user  = tty ? "\033[32m" : "";
-    const char * c_model = tty ? "\033[33m" : "";
-    const char * c_stats = tty ? "\033[90m" : "";
-    const char * c_reset = tty ? "\033[0m"  : "";
-
-    llama_log_set([](enum ggml_log_level level, const char * text, void *) {
-        if (level >= GGML_LOG_LEVEL_ERROR) {
-            fprintf(stderr, "%s", text);
-        }
-    }, nullptr);
-
-    llama_backend_init();
-
-    llama_model_params model_params = llama_model_default_params();
-    model_params.n_gpu_layers = o.n_gpu_layers;
+    llama_model * model = nullptr;
+    const llama_vocab * vocab = nullptr;
+    const char * tmpl = nullptr;
+    llama_context * ctx = nullptr;
+    int n_ctx = 0;
+    int n_vocab = 0;
+    std::unique_ptr<fast_sampler> smpl;
+    llama_batch_ext * batch = nullptr;
+    llama_memory_t mem = nullptr;
     std::vector<llama_model_kv_override> kvo;
-    if (o.n_experts > 0) {
-        // override <arch>.expert_used_count; the expert pager's prefetch reads GGML_MOE_USED
-        std::string arch;
-        gguf_init_params gp = { /*.no_alloc =*/ true, /*.ctx =*/ nullptr };
-        if (gguf_context * g = gguf_init_from_file(o.model.c_str(), gp)) {
-            const int64_t k = gguf_find_key(g, "general.architecture");
-            if (k >= 0) { arch = gguf_get_val_str(g, k); }
-            gguf_free(g);
-        }
-        llama_model_kv_override ov = {};
-        ov.tag = LLAMA_KV_OVERRIDE_TYPE_INT;
-        snprintf(ov.key, sizeof(ov.key), "%s.expert_used_count", arch.c_str());
-        ov.val_i64 = o.n_experts;
-        kvo.push_back(ov);
-        kvo.push_back({});
-        model_params.kv_overrides = kvo.data();
-        setenv("GGML_MOE_USED", std::to_string(o.n_experts).c_str(), 0);
-    }
-    llama_model * model = llama_model_load_from_file(o.model.c_str(), model_params);
-    if (!model) {
-        fprintf(stderr, "error: unable to load %s\n", o.model.c_str());
-        return 1;
-    }
-    const llama_vocab * vocab = llama_model_get_vocab(model);
-    const char * tmpl = llama_model_chat_template(model, nullptr);
-
-    llama_context_params ctx_params = llama_context_default_params();
-    ctx_params.n_ctx           = o.n_ctx;
-    ctx_params.n_batch         = o.n_ctx;
-    ctx_params.n_ubatch        = std::min(o.n_ubatch, o.n_ctx);
-    ctx_params.n_threads       = o.n_threads;
-    ctx_params.n_threads_batch = o.n_threads_batch > 0 ? o.n_threads_batch : o.n_threads;
-    ctx_params.abort_callback = [](void *) { return g_engine_stop.load(); };
-    llama_context * ctx = llama_init_from_model(model, ctx_params);
-    if (!ctx) {
-        fprintf(stderr, "error: failed to create the context\n");
-        return 1;
-    }
-    const int n_ctx = (int) llama_n_ctx(ctx);
-
-    fast_sampler smpl(o.repeat_penalty, o.repeat_last, o.temp, o.seed);
-    const int n_vocab = llama_vocab_n_tokens(vocab);
-
-    llama_batch_ext * batch = llama_batch_ext_init(ctx);
-    llama_memory_t mem = llama_get_memory(ctx);
-
     std::vector<message> history;
-    if (!o.system_prompt.empty()) {
-        history.push_back({ "system", o.system_prompt });
-    }
-    const size_t first_turn = history.size();
-
+    size_t first_turn = 0;
     std::vector<llama_token> evaluated; // exactly what the model's memory holds
-    const int reserve = std::min(o.n_predict, n_ctx / 4); // room kept free for the reply
+    int reserve = 0;
 
-    const auto reset_chat = [&]() {
+    bool init(const options & opts, std::string & error) {
+        o = opts;
+
+        // The pager's own experiments found these free (no quality change); keep
+        // whatever the user already set in the environment. GGML_MOE_PAGER only
+        // takes effect on files whose experts come last, so it is safe by default.
+        setenv("GGML_MOE_PAGER", "1", 0);
+        setenv("GGML_MOE_PREFETCH", "1", 0);
+        setenv("GGML_MOE_LFU", "0.95", 0);
+
+        llama_log_set([](enum ggml_log_level level, const char * text, void *) {
+            if (level >= GGML_LOG_LEVEL_ERROR) {
+                fprintf(stderr, "%s", text);
+            }
+        }, nullptr);
+
+        llama_backend_init();
+
+        llama_model_params model_params = llama_model_default_params();
+        model_params.n_gpu_layers = o.n_gpu_layers;
+        if (o.n_experts > 0) {
+            // override <arch>.expert_used_count; the expert pager's prefetch reads GGML_MOE_USED
+            std::string arch;
+            gguf_init_params gp = { /*.no_alloc =*/ true, /*.ctx =*/ nullptr };
+            if (gguf_context * g = gguf_init_from_file(o.model.c_str(), gp)) {
+                const int64_t k = gguf_find_key(g, "general.architecture");
+                if (k >= 0) { arch = gguf_get_val_str(g, k); }
+                gguf_free(g);
+            }
+            llama_model_kv_override ov = {};
+            ov.tag = LLAMA_KV_OVERRIDE_TYPE_INT;
+            snprintf(ov.key, sizeof(ov.key), "%s.expert_used_count", arch.c_str());
+            ov.val_i64 = o.n_experts;
+            kvo.push_back(ov);
+            kvo.push_back({});
+            model_params.kv_overrides = kvo.data();
+            setenv("GGML_MOE_USED", std::to_string(o.n_experts).c_str(), 0);
+        }
+        model = llama_model_load_from_file(o.model.c_str(), model_params);
+        if (!model) {
+            error = "unable to load " + o.model;
+            shutdown();
+            return false;
+        }
+        vocab = llama_model_get_vocab(model);
+        tmpl = llama_model_chat_template(model, nullptr);
+
+        llama_context_params ctx_params = llama_context_default_params();
+        ctx_params.n_ctx           = o.n_ctx;
+        ctx_params.n_batch         = o.n_ctx;
+        ctx_params.n_ubatch        = std::min(o.n_ubatch, o.n_ctx);
+        ctx_params.n_threads       = o.n_threads;
+        ctx_params.n_threads_batch = o.n_threads_batch > 0 ? o.n_threads_batch : o.n_threads;
+        ctx_params.abort_callback = [](void *) { return g_engine_stop.load(); };
+        ctx = llama_init_from_model(model, ctx_params);
+        if (!ctx) {
+            error = "failed to create the context";
+            shutdown();
+            return false;
+        }
+        n_ctx = (int) llama_n_ctx(ctx);
+
+        smpl = std::make_unique<fast_sampler>(o.repeat_penalty, o.repeat_last, o.temp, o.seed);
+        n_vocab = llama_vocab_n_tokens(vocab);
+
+        batch = llama_batch_ext_init(ctx);
+        mem = llama_get_memory(ctx);
+
+        if (!o.system_prompt.empty()) {
+            history.push_back({ "system", o.system_prompt });
+        }
+        first_turn = history.size();
+        reserve = std::min(o.n_predict, n_ctx / 4); // room kept free for the reply
+        return true;
+    }
+
+    void shutdown() {
+        if (batch) { llama_batch_ext_free(batch); batch = nullptr; }
+        if (ctx)   { llama_free(ctx);            ctx = nullptr; }
+        if (model) { llama_model_free(model);    model = nullptr; }
+        smpl.reset();
+        llama_backend_free();
+    }
+
+    void reset_chat() {
         history.resize(first_turn);
         evaluated.clear();
-        llama_memory_clear(mem, true);
-    };
+        if (mem) {
+            llama_memory_clear(mem, true);
+        }
+    }
 
     // one user message, one reply. emit receives the text as it is generated and returns
     // false to stop early. stats receives the speed line, or the reason the turn failed.
-    const turn_fn run_turn = [&](const std::string & user, const piece_fn & emit, std::string & stats) -> bool {
+    bool turn(const std::string & user, const piece_fn & emit, std::string & stats);
+};
+
+bool agent_engine::turn(const std::string & user, const piece_fn & emit, std::string & stats) {
         history.push_back({ "user", user });
 
         // render the conversation, dropping the oldest turns until it fits
@@ -533,7 +544,7 @@ int main(int argc, char ** argv) {
         const size_t n_prompt = tokens.size() - keep;
         evaluated = tokens;
 
-        smpl.reset();
+        smpl->reset();
 
         std::string response;
         think_filter think;
@@ -568,7 +579,7 @@ int main(int argc, char ** argv) {
             const size_t start = evaluated.size();
 
             const int64_t ts0 = llama_time_us();
-            const llama_token first = smpl.sample(ctx, n_vocab);
+            const llama_token first = smpl->sample(ctx, n_vocab);
             t_sample += llama_time_us() - ts0;
             if (llama_vocab_is_eog(vocab, first) || first != draft[0]) {
                 ready.push_back(first);
@@ -586,7 +597,7 @@ int main(int argc, char ** argv) {
             bool complete = true;
             for (size_t i = 1; i < draft.size(); i++) {
                 const int64_t tsi = llama_time_us();
-                const llama_token t = smpl.sample_at(ctx, n_vocab, (int) i - 1);
+                const llama_token t = smpl->sample_at(ctx, n_vocab, (int) i - 1);
                 t_sample += llama_time_us() - tsi;
                 if (t == draft[i] && !llama_vocab_is_eog(vocab, t)) {
                     accepted++;
@@ -604,7 +615,7 @@ int main(int argc, char ** argv) {
                     ready.push_back(draft[j]);
                 }
                 const int64_t tsl = llama_time_us();
-                ready.push_back(smpl.sample_at(ctx, n_vocab, (int) draft.size() - 1));
+                ready.push_back(smpl->sample_at(ctx, n_vocab, (int) draft.size() - 1));
                 t_sample += llama_time_us() - tsl;
             }
             n_ready_decoded = ready.size() - 1;   // all but the last are in the KV cache
@@ -634,7 +645,7 @@ int main(int argc, char ** argv) {
                 }
             } else {
                 const int64_t t_s0 = llama_time_us();
-                id = smpl.sample(ctx, n_vocab);
+                id = smpl->sample(ctx, n_vocab);
                 t_sample += llama_time_us() - t_s0;
             }
             if (llama_vocab_is_eog(vocab, id)) {
@@ -706,14 +717,109 @@ int main(int argc, char ** argv) {
         const std::string reply = o.no_think ? think.visible : response;
         history.push_back({ "assistant", (o.no_think ? std::string(EMPTY_THINK) : std::string()) + reply });
         return true;
+}
+
+// Direct in-process API for the iOS app: no HTTP server, no loopback socket.
+// smolchat_engine_chat runs one turn on the calling thread; the piece callback
+// fires per generated piece; smolchat_request_stop() aborts generation.
+extern "C" {
+
+void * smolchat_engine_new(int argc, char ** argv, char * errbuf, int errlen) {
+    options o;
+    if (!parse_args(argc, argv, o)) {
+        if (errbuf && errlen > 0) {
+            snprintf(errbuf, errlen, "bad arguments");
+        }
+        return nullptr;
+    }
+    g_engine_stop = false;
+    auto * eng = new agent_engine();
+    std::string error;
+    if (!eng->init(o, error)) {
+        if (errbuf && errlen > 0) {
+            snprintf(errbuf, errlen, "%s", error.c_str());
+        }
+        delete eng;
+        return nullptr;
+    }
+    return eng;
+}
+
+int smolchat_engine_chat(void * eng_, const char * prompt, void (*cb)(const char *, int, void *), void * cctx,
+                         char * statsbuf, int statslen) {
+    auto * eng = static_cast<agent_engine *>(eng_);
+    if (!eng || !prompt) {
+        return 0;
+    }
+    g_engine_stop = false;
+    std::string stats;
+    const piece_fn emit = [cb, cctx](const char * p, size_t n) {
+        if (cb) {
+            cb(p, (int) n, cctx);
+        }
+        return !g_engine_stop.load();
     };
+    const bool ok = eng->turn(prompt, emit, stats);
+    if (statsbuf && statslen > 0) {
+        snprintf(statsbuf, statslen, "%s", stats.c_str());
+    }
+    return ok ? 1 : 0;
+}
+
+void smolchat_engine_reset(void * eng_) {
+    auto * eng = static_cast<agent_engine *>(eng_);
+    if (eng) {
+        eng->reset_chat();
+    }
+}
+
+void smolchat_engine_free(void * eng_) {
+    auto * eng = static_cast<agent_engine *>(eng_);
+    if (eng) {
+        eng->shutdown();
+        delete eng;
+    }
+}
+
+} // extern "C"
+
+#if defined(SMOLCHAT_APP)
+extern "C" int smolchat_main(int argc, char ** argv) {
+#else
+int main(int argc, char ** argv) {
+#endif
+    g_engine_stop = false;
+#if defined(__APPLE__)
+    // Ask the scheduler for the performance cores: a background shell or daemon
+    // otherwise gets a low QoS and is parked on the efficiency cores.
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
+    std::setlocale(LC_NUMERIC, "C");
+
+    options o;
+    if (!parse_args(argc, argv, o)) {
+        usage(argv[0]);
+        return 1;
+    }
+
+    const bool tty = isatty(STDOUT_FILENO);
+    const char * c_user  = tty ? "\033[32m" : "";
+    const char * c_model = tty ? "\033[33m" : "";
+    const char * c_stats = tty ? "\033[90m" : "";
+    const char * c_reset = tty ? "\033[0m"  : "";
+
+    agent_engine eng;
+    std::string error;
+    if (!eng.init(o, error)) {
+        fprintf(stderr, "error: %s\n", error.c_str());
+        return 1;
+    }
 
     if (o.port > 0) {
-        const int rc = serve_http(o.host, o.port, run_turn, reset_chat);
-        llama_batch_ext_free(batch);
-        llama_free(ctx);
-        llama_model_free(model);
-        llama_backend_free();
+        const int rc = serve_http(o.host, o.port,
+            [&eng](const std::string & u, const piece_fn & e, std::string & s) { return eng.turn(u, e, s); },
+            [&eng]() { eng.reset_chat(); });
+        eng.shutdown();
         return rc;
     }
 
@@ -731,14 +837,14 @@ int main(int argc, char ** argv) {
             continue;
         }
         if (user == "/reset") {
-            reset_chat();
+            eng.reset_chat();
             printf("%s[conversation cleared]%s\n", c_stats, c_reset);
             continue;
         }
 
         printf("%s", c_model);
         std::string stats;
-        const bool ok = run_turn(user, [](const char * p, size_t n) {
+        const bool ok = eng.turn(user, [](const char * p, size_t n) {
             fwrite(p, 1, n, stdout);
             fflush(stdout);
             return true;
@@ -751,9 +857,6 @@ int main(int argc, char ** argv) {
         }
     }
 
-    llama_batch_ext_free(batch);
-    llama_free(ctx);
-    llama_model_free(model);
-    llama_backend_free();
+    eng.shutdown();
     return 0;
 }

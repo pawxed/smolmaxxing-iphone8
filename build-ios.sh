@@ -24,7 +24,7 @@ if [[ "$MODE" == "sim" ]]; then
   APP_BUNDLE="$BIN/SmolChat.app"
   mkdir -p "$APP_BUNDLE"
   SIMFLAGS=(-O2 -arch "$ARCH" -isysroot "$SDK_SIM" "-mios-simulator-version-min=$MIN_IOS")
-  printf 'extern "C" int smolchat_main(int, char **) { return 0; }\nextern "C" void smolchat_request_stop() {}\n' > "$BIN/stub_main.cpp"
+  printf 'extern "C" int smolchat_main(int, char **) { return 0; }\nextern "C" void smolchat_request_stop() {}\nextern "C" void * smolchat_engine_new(int, char **, char *, int) { return nullptr; }\nextern "C" int smolchat_engine_chat(void *, const char *, void (*)(const char *, int, void *), void *, char *, int) { return 0; }\nextern "C" void smolchat_engine_reset(void *) {}\nextern "C" void smolchat_engine_free(void *) {}\n' > "$BIN/stub_main.cpp"
   /usr/bin/clang++ "${SIMFLAGS[@]}" -std=c++17 -c "$BIN/stub_main.cpp" -o "$BIN/stub_main.o"
   /usr/bin/swiftc -target "$ARCH-apple-ios$MIN_IOS-simulator" -sdk "$SDK_SIM" -O -module-name SmolChat \
     -import-objc-header "$HERE/app/Bridging.h" \

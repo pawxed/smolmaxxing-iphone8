@@ -34,9 +34,10 @@ final class ChatModel: ObservableObject {
     @Published var deviceLabel: String = ""
     @Published var currentModel: String = ""
 
-    private var task: Task<Void, Never>?
     private var engineStarted = false
-    private var engineDone: DispatchSemaphore?
+    private var engineHandle: UnsafeMutableRawPointer?
+    private var chatDone: DispatchSemaphore?
+    private var creating = false
     private var currentSessionID: UUID?
     private var bag: Set<AnyCancellable> = []
 
@@ -72,7 +73,7 @@ final class ChatModel: ObservableObject {
         let path = docs.appendingPathComponent(name).path
         let s = settings.effective(for: name)
         currentModel = name
-        var args = ["smolchat", "-m", path, "--serve", "8080", "--host", "127.0.0.1",
+        var args = ["smolchat", "-m", path,
                     "-t", String(s.threads), "-c", String(s.context), "-b", String(s.ubatch),
                     "-n", s.predictEnabled ? String(s.predict) : "8192",
                     "--repeat-last", s.repeatLastEnabled ? String(s.repeatLast) : "0",
@@ -108,21 +109,32 @@ final class ChatModel: ObservableObject {
         setenv("GGML_Q1_LUT", s.q1Lut ? "1" : "0", 1)
         setenv("GGML_OPPROF", s.opprof ? "1" : "0", 1)
         info = "Starting the model…"
-        let done = DispatchSemaphore(value: 0)
-        engineDone = done
-        DispatchQueue.global(qos: .userInteractive).async {
+        creating = true
+        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             var cArgs = args.map { strdup($0) }
             cArgs.append(nil)
-            _ = smolchat_main(Int32(args.count), &cArgs)
-            done.signal()
+            var err = [CChar](repeating: 0, count: 512)
+            let handle = smolchat_engine_new(Int32(args.count), &cArgs, &err, Int32(err.count))
+            cArgs.forEach { if let p = $0 { free(p) } }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.creating = false
+                if let handle = handle {
+                    self.engineHandle = handle
+                    self.info = ""
+                } else {
+                    self.engineStarted = false
+                    self.currentModel = ""
+                    self.info = "Model load failed: " + String(cString: err)
+                }
+            }
         }
-        waitForServer(300)
     }
 
-    // Stops the in-process engine (generation aborted, server loop ended, model
-    // freed) and optionally opens the model picker afterwards — no relaunch.
+    // Stops generation, frees the model in-process, and optionally opens the
+    // model picker afterwards — no relaunch, no HTTP server involved.
     func stopEngine(thenSwitch: Bool, onStopped: (() -> Void)? = nil) {
-        guard engineStarted else {
+        guard engineStarted, !creating else {
             if thenSwitch {
                 refreshModels()
                 showPicker = true
@@ -131,14 +143,18 @@ final class ChatModel: ObservableObject {
             return
         }
         info = "Stopping model…"
-        task?.cancel()
         smolchat_request_stop()
-        let done = engineDone
+        let done = chatDone
+        let handle = engineHandle
         DispatchQueue.global().async {
             _ = done?.wait(timeout: .now() + 15)
+            if let handle = handle {
+                smolchat_engine_free(handle)
+            }
             DispatchQueue.main.async {
                 self.engineStarted = false
-                self.engineDone = nil
+                self.engineHandle = nil
+                self.chatDone = nil
                 self.currentModel = ""
                 self.busy = false
                 self.info = ""
@@ -173,10 +189,7 @@ final class ChatModel: ObservableObject {
     func loadSession(_ id: UUID) {
         guard let sess = history.sessions.first(where: { $0.id == id }) else { return }
         saveCurrentSession()
-        var req = URLRequest(url: URL(string: "http://127.0.0.1:8080/reset")!)
-        req.httpMethod = "POST"
-        req.setValue("1", forHTTPHeaderField: "X-Smolchat")
-        URLSession.shared.dataTask(with: req).resume()
+        if let h = engineHandle { smolchat_engine_reset(h) }
         messages = sess.messages.map { m in
             var c = ChatMessage(role: m.role, text: m.text)
             c.stats = m.stats
@@ -185,33 +198,11 @@ final class ChatModel: ObservableObject {
         currentSessionID = id
     }
 
-    private func waitForServer(_ tries: Int) {
-        guard tries > 0 else {
-            info = "The server did not start."
-            return
-        }
-        var req = URLRequest(url: URL(string: "http://127.0.0.1:8080/")!)
-        req.timeoutInterval = 2
-        URLSession.shared.dataTask(with: req) { [weak self] _, resp, _ in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
-                    self.info = ""
-                } else {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.waitForServer(tries - 1) }
-                }
-            }
-        }.resume()
-    }
-
     func reset() {
         guard !busy else { return }
         saveCurrentSession()
         currentSessionID = nil
-        var req = URLRequest(url: URL(string: "http://127.0.0.1:8080/reset")!)
-        req.httpMethod = "POST"
-        req.setValue("1", forHTTPHeaderField: "X-Smolchat")
-        URLSession.shared.dataTask(with: req).resume()
+        if let h = engineHandle { smolchat_engine_reset(h) }
         messages = []
         attachments = []
         searchContext = ""
@@ -221,7 +212,7 @@ final class ChatModel: ObservableObject {
     }
 
     func stop() {
-        task?.cancel()
+        smolchat_request_stop()
     }
 
     func addFile(url: URL) {
@@ -264,6 +255,10 @@ final class ChatModel: ObservableObject {
     func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !(text.isEmpty && attachments.isEmpty && searchContext.isEmpty && deviceContext.isEmpty), !busy else { return }
+        guard engineHandle != nil else {
+            info = "No model loaded — tap the title to pick one."
+            return
+        }
         var payload = ""
         if !deviceContext.isEmpty {
             payload += deviceContext + "\n\n"
@@ -289,7 +284,7 @@ final class ChatModel: ObservableObject {
         messages.append(ChatMessage(role: "assistant", text: "", streaming: true))
         let index = messages.count - 1
         busy = true
-        task = Task { await self.stream(text: payload, index: index) }
+        stream(text: payload, index: index)
     }
 
     func tavilySearch() {
@@ -345,60 +340,72 @@ final class ChatModel: ObservableObject {
         return out.isEmpty ? "No results." : out
     }
 
-    private func stream(text: String, index: Int) async {
-        guard let url = URL(string: "http://127.0.0.1:8080/chat") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("1", forHTTPHeaderField: "X-Smolchat")
-        req.setValue("text/plain", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Data(text.utf8)
-        var buffer = Data()
-        var count = 0
-        var lastApply = Date()
-        do {
-            let (bytes, _) = try await URLSession.shared.bytes(for: req)
-            for try await byte in bytes {
-                if Task.isCancelled { break }
-                buffer.append(byte)
-                count += 1
-                // Throttle UI updates: at most ~8/second. Applying per chunk
-                // made the list re-render constantly and the text stutter.
-                if count % 16 == 0 && Date().timeIntervalSince(lastApply) > 0.12 {
-                    let b = buffer
-                    lastApply = Date()
-                    await MainActor.run { self.apply(b, index: index) }
-                }
+    // Direct in-process generation: no HTTP server, no loopback socket.
+    // Runs on a detached task; pieces arrive through the C callback above,
+    // throttled to ~8 UI updates/second.
+    private func stream(text: String, index: Int) {
+        guard let handle = engineHandle else { return }
+        let done = DispatchSemaphore(value: 0)
+        chatDone = done
+        let box = StreamBox(index: index, model: self)
+        let opaque = Unmanaged.passUnretained(box).toOpaque()
+        Task.detached(priority: .userInitiated) {
+            var stats = [CChar](repeating: 0, count: 1024)
+            let ok = text.withCString { prompt in
+                smolchat_engine_chat(handle, prompt, smolchatPiece, opaque, &stats, Int32(stats.count))
             }
-        } catch {
-            if !Task.isCancelled {
-                await MainActor.run { self.setError(error.localizedDescription, index: index) }
+            let finalBuffer = box.buffer
+            let statsStr = String(cString: stats)
+            let success = ok != 0
+            DispatchQueue.main.async { [weak self] in
+                self?.finish(finalBuffer, index: index, stats: statsStr, ok: success)
             }
-        }
-        let b = buffer
-        await MainActor.run { self.finish(b, index: index) }
-    }
-
-    private func apply(_ buffer: Data, index: Int) {
-        guard index < messages.count else { return }
-        if let cut = buffer.firstIndex(of: 0x1E) {
-            messages[index].text = String(decoding: buffer[..<cut], as: UTF8.self)
-            messages[index].stats = String(decoding: buffer[buffer.index(after: cut)...], as: UTF8.self)
-        } else {
-            messages[index].text = String(decoding: buffer, as: UTF8.self)
+            done.signal()
         }
     }
 
-    private func setError(_ message: String, index: Int) {
+    func apply(_ buffer: Data, index: Int) {
         guard index < messages.count else { return }
-        messages[index].stats = "Error: " + message
+        messages[index].text = String(decoding: buffer, as: UTF8.self)
     }
 
-    private func finish(_ buffer: Data, index: Int) {
+    private func finish(_ buffer: Data, index: Int, stats: String, ok: Bool) {
         apply(buffer, index: index)
         if index < messages.count {
             messages[index].streaming = false
+            messages[index].stats = ok ? stats : "Error: " + stats
         }
         busy = false
         saveCurrentSession()
     }
+}
+
+final class StreamBox {
+    var buffer = Data()
+    var lastApply = Date()
+    let index: Int
+    weak var model: ChatModel?
+
+    init(index: Int, model: ChatModel) {
+        self.index = index
+        self.model = model
+    }
+
+    func append(_ data: UnsafePointer<CChar>, _ len: Int) {
+        buffer.append(UnsafeRawBufferPointer(start: data, count: len))
+        if Date().timeIntervalSince(lastApply) > 0.12 {
+            lastApply = Date()
+            let b = buffer
+            let idx = index
+            DispatchQueue.main.async { [weak model] in
+                model?.apply(b, index: idx)
+            }
+        }
+    }
+}
+
+private func smolchatPiece(data: UnsafePointer<CChar>, len: Int32, ctx: UnsafeMutableRawPointer?) {
+    guard let ctx = ctx else { return }
+    let box = Unmanaged<StreamBox>.fromOpaque(ctx).takeUnretainedValue()
+    box.append(data, Int(len))
 }
