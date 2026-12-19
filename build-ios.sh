@@ -88,7 +88,7 @@ mkdir -p "$APP_BUNDLE"
   -c "$APP_SRC/main.m" -o "$BIN/app_main.o"
 /usr/bin/clang++ "${CXXFLAGS[@]}" \
   "$BIN/smolchat_main.o" "$BIN/app_main.o" "${LIBS[@]}" \
-  -framework UIKit -framework WebKit -framework Foundation \
+  -framework UIKit -framework WebKit -framework CoreGraphics -framework Foundation \
   -o "$APP_BUNDLE/SmolChat"
 cp "$APP_SRC/Info.plist" "$APP_BUNDLE/Info.plist"
 (cd "$BIN" && rm -f SmolChat-unsigned.ipa && zip -q -r SmolChat-unsigned.ipa Payload && ls -lh SmolChat-unsigned.ipa)
