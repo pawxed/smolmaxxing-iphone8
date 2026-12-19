@@ -404,8 +404,8 @@ final class StreamBox {
     }
 }
 
-private func smolchatPiece(data: UnsafePointer<CChar>, len: Int32, ctx: UnsafeMutableRawPointer?) {
-    guard let ctx = ctx else { return }
+private func smolchatPiece(data: UnsafePointer<CChar>?, len: Int32, ctx: UnsafeMutableRawPointer?) {
+    guard let data = data, let ctx = ctx else { return }
     let box = Unmanaged<StreamBox>.fromOpaque(ctx).takeUnretainedValue()
     box.append(data, Int(len))
 }
