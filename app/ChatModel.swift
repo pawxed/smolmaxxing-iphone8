@@ -392,7 +392,7 @@ final class StreamBox {
     }
 
     func append(_ data: UnsafePointer<CChar>, _ len: Int) {
-        buffer.append(UnsafeRawBufferPointer(start: data, count: len))
+        buffer.append(Data(bytes: data, count: len))
         if Date().timeIntervalSince(lastApply) > 0.12 {
             lastApply = Date()
             let b = buffer
