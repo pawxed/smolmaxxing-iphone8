@@ -89,12 +89,13 @@ final class ChatModel: ObservableObject {
         currentModel = name
         var args = ["smolchat", "-m", path, "--serve", "8080", "--host", "127.0.0.1",
                     "-t", String(s.threads), "-c", String(s.context), "-b", String(s.ubatch),
-                    "-n", String(s.predict), "--repeat-last", String(s.repeatLast),
+                    "-n", s.predictEnabled ? String(s.predict) : "8192",
+                    "--repeat-last", s.repeatLastEnabled ? String(s.repeatLast) : "0",
                     "--temp", s.tempEnabled ? String(s.temperature) : "0",
                     "--repeat-penalty", s.repeatPenaltyEnabled ? String(s.repeatPenalty) : "1.0"]
         if s.threadsBatch > 0 { args += ["-tb", String(s.threadsBatch)] }
         if s.experts > 0 { args += ["--experts", String(s.experts)] }
-        if s.seed > 0 { args += ["--seed", String(s.seed)] }
+        if s.seedEnabled { args += ["--seed", String(s.seed)] }
         if s.noThink { args += ["--no-think"] }
         if s.spec > 0 { args += ["--spec", String(s.spec)] }
         if !s.systemPrompt.isEmpty { args += ["-s", s.systemPrompt] }

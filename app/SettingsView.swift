@@ -36,10 +36,24 @@ struct SettingsView: View {
                     Stepper("-tb prompt threads: \(draft.threadsBatch)", value: $draft.threadsBatch, in: 0...6)
                     Stepper("-c context: \(draft.context)", value: $draft.context, in: 256...4096, step: 256)
                     Stepper("-b micro-batch: \(draft.ubatch)", value: $draft.ubatch, in: 32...1024, step: 32)
-                    Stepper("-n max tokens: \(draft.predict)", value: $draft.predict, in: 32...4096, step: 32)
-                    Stepper("--seed: \(draft.seed == 0 ? "random" : String(draft.seed))",
-                            value: $draft.seed, in: 0...100000, step: 1)
-                    Stepper("--repeat-last: \(draft.repeatLast)", value: $draft.repeatLast, in: 0...1024, step: 16)
+                    Toggle("-n", isOn: $draft.predictEnabled)
+                    if draft.predictEnabled {
+                        Stepper("max tokens: \(draft.predict)", value: $draft.predict, in: 32...4096, step: 32)
+                    } else {
+                        Text("off: reply runs to the context limit").font(.caption).foregroundColor(.secondary)
+                    }
+                    Toggle("--seed", isOn: $draft.seedEnabled)
+                    if draft.seedEnabled {
+                        Stepper("fixed seed: \(draft.seed)", value: $draft.seed, in: 0...100000, step: 1)
+                    } else {
+                        Text("off: random seed every run").font(.caption).foregroundColor(.secondary)
+                    }
+                    Toggle("--repeat-last", isOn: $draft.repeatLastEnabled)
+                    if draft.repeatLastEnabled {
+                        Stepper("window: \(draft.repeatLast)", value: $draft.repeatLast, in: 0...1024, step: 16)
+                    } else {
+                        Text("off: --repeat-last 0 (repeat penalty has no window)").font(.caption).foregroundColor(.secondary)
+                    }
                     Toggle("--no-think", isOn: $draft.noThink)
                     Stepper("--experts: \(draft.experts == 0 ? "model default" : String(draft.experts))",
                             value: $draft.experts, in: 0...16)
