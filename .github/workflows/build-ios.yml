@@ -29,3 +29,35 @@ jobs:
           name: SmolChat-unsigned-IPA
           path: bin/SmolChat-unsigned.ipa
           if-no-files-found: error
+
+  layout:
+    name: Layout screenshot
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build the UI for the simulator
+        run: |
+          chmod +x build-ios.sh
+          ./build-ios.sh sim
+
+      - name: Screenshot
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -m1 "iPhone" | grep -oE '[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}')
+          echo "device: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          codesign -s - --force --deep bin/Sim/SmolChat.app || true
+          xcrun simctl install "$UDID" bin/Sim/SmolChat.app
+          xcrun simctl launch "$UDID" dev.pawxed.smolchat
+          sleep 8
+          xcrun simctl io "$UDID" screenshot shot.png
+          ls -lh shot.png
+
+      - name: Upload screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: layout-screenshot
+          path: shot.png
+          if-no-files-found: error

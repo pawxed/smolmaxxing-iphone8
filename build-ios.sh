@@ -13,7 +13,30 @@ LLAMA_COMMIT="${LLAMA_COMMIT:-1945793e00c53f69eac0bfc89e37429a5503f12a}"
 MIN_IOS="${MIN_IOS:-16.0}"
 JOBS="${JOBS:-$(sysctl -n hw.ncpu)}"
 PATCH="$HERE/patches/llama.cpp-ios12.patch"
-MODE="${1:-all}"   # all = CLI binaries + app, app = IPA only, cli = CLI binaries only
+MODE="${1:-all}"   # all = CLI binaries + app, app = IPA only, cli = CLI binaries only, sim = UI-only sim build
+
+if [[ "$MODE" == "sim" ]]; then
+  # UI-only simulator build for CI layout screenshots: no llama.cpp, the engine
+  # entry point is a stub, so this is a one-minute Swift build.
+  SDK="${SDK:-$(xcrun --sdk iphonesimulator --show-sdk-path)}"
+  ARCH="$(uname -m)"
+  BIN="$HERE/bin/Sim"
+  APP_BUNDLE="$BIN/SmolChat.app"
+  mkdir -p "$APP_BUNDLE"
+  SIMFLAGS=(-O2 -arch "$ARCH" -isysroot "$SDK" "-mios-simulator-version-min=$MIN_IOS")
+  printf 'extern "C" int smolchat_main(int, char **) { return 0; }\n' > "$BIN/stub_main.cpp"
+  /usr/bin/clang++ "${SIMFLAGS[@]}" -std=c++17 -c "$BIN/stub_main.cpp" -o "$BIN/stub_main.o"
+  /usr/bin/swiftc -target "$ARCH-apple-ios$MIN_IOS-simulator" -sdk "$SDK" -O -module-name SmolChat \
+    -import-objc-header "$HERE/app/Bridging.h" \
+    "$HERE/app/SmolChatApp.swift" "$HERE/app/ContentView.swift" "$HERE/app/ChatModel.swift" \
+    "$HERE/app/Settings.swift" "$HERE/app/SettingsView.swift" "$HERE/app/DeviceTools.swift" \
+    "$BIN/stub_main.o" \
+    -framework SwiftUI -framework UIKit -framework Foundation -lc++ \
+    -o "$APP_BUNDLE/SmolChat"
+  cp "$HERE/app/Info.plist" "$APP_BUNDLE/Info.plist"
+  file "$APP_BUNDLE/SmolChat"
+  exit 0
+fi
 
 [[ -d "$SDK" ]] || { echo "missing iOS SDK at $SDK"; exit 1; }
 
