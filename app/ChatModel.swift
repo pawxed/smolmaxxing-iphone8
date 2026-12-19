@@ -354,14 +354,18 @@ final class ChatModel: ObservableObject {
         req.httpBody = Data(text.utf8)
         var buffer = Data()
         var count = 0
+        var lastApply = Date()
         do {
             let (bytes, _) = try await URLSession.shared.bytes(for: req)
             for try await byte in bytes {
                 if Task.isCancelled { break }
                 buffer.append(byte)
                 count += 1
-                if count % 16 == 0 {
+                // Throttle UI updates: at most ~8/second. Applying per chunk
+                // made the list re-render constantly and the text stutter.
+                if count % 16 == 0 && Date().timeIntervalSince(lastApply) > 0.12 {
                     let b = buffer
+                    lastApply = Date()
                     await MainActor.run { self.apply(b, index: index) }
                 }
             }

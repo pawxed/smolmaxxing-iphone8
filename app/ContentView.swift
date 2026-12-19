@@ -300,7 +300,10 @@ struct MessageView: View {
         HStack {
             if message.role == "user" { Spacer(minLength: 40) }
             VStack(alignment: .leading, spacing: 4) {
-                Text(attributed(message.text))
+                // Plain text while streaming (markdown parsing the whole reply
+                // on every update was quadratic and made the text stutter);
+                // markdown is applied once, when the reply finishes.
+                Text(message.streaming ? AttributedString(message.text) : attributed(message.text))
                     .textSelection(.enabled)
                 if message.streaming && message.text.isEmpty {
                     HStack(spacing: 4) {
