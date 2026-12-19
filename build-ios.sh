@@ -13,6 +13,7 @@ LLAMA_COMMIT="${LLAMA_COMMIT:-1945793e00c53f69eac0bfc89e37429a5503f12a}"
 MIN_IOS="${MIN_IOS:-16.0}"
 JOBS="${JOBS:-$(sysctl -n hw.ncpu)}"
 PATCH="$HERE/patches/llama.cpp-ios12.patch"
+MODE="${1:-all}"   # all = CLI binaries + app, app = IPA only, cli = CLI binaries only
 
 [[ -d "$SDK" ]] || { echo "missing iOS SDK at $SDK"; exit 1; }
 
@@ -58,37 +59,47 @@ cmake -S "$SRC" -B "$BUILD" \
   -DLLAMA_BUILD_EXAMPLES=ON \
   -DLLAMA_BUILD_COMMON=ON
 
-cmake --build "$BUILD" --target llama-simple llama-server llama-bench -j "$JOBS"
+if [[ "$MODE" == "app" ]]; then
+  # only the engine library: no server UI, no bench, no extra tools
+  cmake --build "$BUILD" --target llama -j "$JOBS"
+else
+  cmake --build "$BUILD" --target llama-simple llama-server llama-bench -j "$JOBS"
+fi
 
 mkdir -p "$BIN"
 CXXFLAGS=(-std=c++17 -O2 -DNDEBUG -arch arm64 -isysroot "$SDK" "-miphoneos-version-min=$MIN_IOS" -mcpu=apple-a11 -flto)
 LIBS=("$BUILD/src/libllama.a" "$BUILD/ggml/src/libggml.a" "$BUILD/ggml/src/libggml-cpu.a" "$BUILD/ggml/src/libggml-base.a")
 
-/usr/bin/clang++ "${CXXFLAGS[@]}" \
-  -I"$SRC/include" -I"$SRC/ggml/include" \
-  "$HERE/smolchat.cpp" "${LIBS[@]}" -o "$BIN/smolchat"
-/usr/bin/clang++ "${CXXFLAGS[@]}" \
-  -I"$SRC/include" -I"$SRC/ggml/include" \
-  "$HERE/tinyppl.cpp" "${LIBS[@]}" -o "$BIN/tinyppl"
-cp "$BUILD/bin/llama-simple" "$BIN/llama-simple"
-cp "$BUILD/bin/llama-server" "$BIN/llama-server"
-cp "$BUILD/bin/llama-bench" "$BIN/llama-bench"
+if [[ "$MODE" != "app" ]]; then
+  /usr/bin/clang++ "${CXXFLAGS[@]}" \
+    -I"$SRC/include" -I"$SRC/ggml/include" \
+    "$HERE/smolchat.cpp" "${LIBS[@]}" -o "$BIN/smolchat"
+  /usr/bin/clang++ "${CXXFLAGS[@]}" \
+    -I"$SRC/include" -I"$SRC/ggml/include" \
+    "$HERE/tinyppl.cpp" "${LIBS[@]}" -o "$BIN/tinyppl"
+  cp "$BUILD/bin/llama-simple" "$BIN/llama-simple"
+  cp "$BUILD/bin/llama-server" "$BIN/llama-server"
+  cp "$BUILD/bin/llama-bench" "$BIN/llama-bench"
+fi
 
-# The TrollStore app: the same engine behind a native SwiftUI chat UI.
-APP_SRC="$HERE/app"
-APP_BUNDLE="$BIN/Payload/SmolChat.app"
-rm -rf "$BIN/Payload"
-mkdir -p "$APP_BUNDLE"
-/usr/bin/clang++ "${CXXFLAGS[@]}" -DSMOLCHAT_APP \
-  -I"$SRC/include" -I"$SRC/ggml/include" \
-  -c "$HERE/smolchat.cpp" -o "$BIN/smolchat_main.o"
-/usr/bin/swiftc -target "arm64-apple-ios$MIN_IOS" -sdk "$SDK" -O -module-name SmolChat \
-  -import-objc-header "$APP_SRC/Bridging.h" \
-  "$APP_SRC/SmolChatApp.swift" "$APP_SRC/ContentView.swift" "$APP_SRC/ChatModel.swift" \
-  "$BIN/smolchat_main.o" "${LIBS[@]}" \
-  -framework SwiftUI -framework UIKit -framework Foundation -lc++ \
-  -o "$APP_BUNDLE/SmolChat"
-cp "$APP_SRC/Info.plist" "$APP_BUNDLE/Info.plist"
-(cd "$BIN" && rm -f SmolChat-unsigned.ipa && zip -q -r SmolChat-unsigned.ipa Payload && ls -lh SmolChat-unsigned.ipa)
+if [[ "$MODE" != "cli" ]]; then
+  # The TrollStore app: the same engine behind a native SwiftUI chat UI.
+  APP_SRC="$HERE/app"
+  APP_BUNDLE="$BIN/Payload/SmolChat.app"
+  rm -rf "$BIN/Payload"
+  mkdir -p "$APP_BUNDLE"
+  /usr/bin/clang++ "${CXXFLAGS[@]}" -DSMOLCHAT_APP \
+    -I"$SRC/include" -I"$SRC/ggml/include" \
+    -c "$HERE/smolchat.cpp" -o "$BIN/smolchat_main.o"
+  /usr/bin/swiftc -target "arm64-apple-ios$MIN_IOS" -sdk "$SDK" -O -module-name SmolChat \
+    -import-objc-header "$APP_SRC/Bridging.h" \
+    "$APP_SRC/SmolChatApp.swift" "$APP_SRC/ContentView.swift" "$APP_SRC/ChatModel.swift" \
+    "$APP_SRC/Settings.swift" "$APP_SRC/SettingsView.swift" "$APP_SRC/DeviceTools.swift" \
+    "$BIN/smolchat_main.o" "${LIBS[@]}" \
+    -framework SwiftUI -framework UIKit -framework Foundation -lc++ \
+    -o "$APP_BUNDLE/SmolChat"
+  cp "$APP_SRC/Info.plist" "$APP_BUNDLE/Info.plist"
+  (cd "$BIN" && rm -f SmolChat-unsigned.ipa && zip -q -r SmolChat-unsigned.ipa Payload && ls -lh SmolChat-unsigned.ipa)
+fi
 
 file "$BIN"/*

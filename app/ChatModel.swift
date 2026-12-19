@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import Combine
 
 struct ChatMessage: Identifiable {
     let id = UUID()
@@ -9,16 +10,37 @@ struct ChatMessage: Identifiable {
     var streaming: Bool = false
 }
 
+struct Attachment: Identifiable {
+    let id = UUID()
+    var name: String
+    var text: String
+}
+
 final class ChatModel: ObservableObject {
+    let settings = SettingsStore()
+    let tools = DeviceTools()
+    let speech = SpeechInput()
+
     @Published var messages: [ChatMessage] = []
     @Published var input: String = ""
     @Published var busy: Bool = false
     @Published var info: String = ""
     @Published var models: [String] = []
     @Published var showPicker: Bool = false
+    @Published var attachments: [Attachment] = []
+    @Published var searchContext: String = ""
+    @Published var searchQuery: String = ""
 
     private var task: Task<Void, Never>?
     private var engineStarted = false
+    private var bag: Set<AnyCancellable> = []
+
+    init() {
+        speech.onText = { [weak self] t in self?.input = t }
+        // nested observable objects: redraw the chat when they change
+        speech.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
+        tools.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
+    }
 
     func discover() {
         guard !engineStarted else { return }
@@ -40,9 +62,16 @@ final class ChatModel: ObservableObject {
         showPicker = false
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let path = docs.appendingPathComponent(name).path
+        let s = settings.s
+        var args = ["smolchat", "-m", path, "--serve", "8080", "--host", "127.0.0.1",
+                    "-t", String(s.threads), "-c", String(s.context), "-b", String(s.ubatch),
+                    "--temp", String(s.temperature), "--repeat-penalty", String(s.repeatPenalty)]
+        if s.threadsBatch > 0 { args += ["-tb", String(s.threadsBatch)] }
+        if s.experts > 0 { args += ["--experts", String(s.experts)] }
+        if s.spec > 0 { args += ["--spec", String(s.spec)] }
+        if !s.systemPrompt.isEmpty { args += ["-s", s.systemPrompt] }
         info = "Starting the model…"
         DispatchQueue.global(qos: .userInteractive).async {
-            let args = ["smolchat", "-m", path, "--serve", "8080", "--host", "127.0.0.1", "-t", "2", "-c", "1024", "-b", "256"]
             var cArgs = args.map { strdup($0) }
             cArgs.append(nil)
             _ = smolchat_main(Int32(args.count), &cArgs)
@@ -76,21 +105,103 @@ final class ChatModel: ObservableObject {
         req.setValue("1", forHTTPHeaderField: "X-Smolchat")
         URLSession.shared.dataTask(with: req).resume()
         messages = []
+        attachments = []
+        searchContext = ""
+        searchQuery = ""
     }
 
     func stop() {
         task?.cancel()
     }
 
+    func addFile(url: URL) {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            info = "That file is not readable as text."
+            return
+        }
+        let cut = text.count > 65536
+        attachments.append(Attachment(name: url.lastPathComponent + (cut ? " (truncated)" : ""),
+                                      text: cut ? String(text.prefix(65536)) : text))
+    }
+
     func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !busy else { return }
+        guard !(text.isEmpty && attachments.isEmpty && searchContext.isEmpty), !busy else { return }
+        var payload = ""
+        if !searchContext.isEmpty {
+            payload += "Web search results for \"" + searchQuery + "\":\n" + searchContext + "\n\n"
+        }
+        payload += text
+        for a in attachments {
+            payload += "\n\n--- file: " + a.name + " ---\n" + a.text + "\n--- end of " + a.name + " ---"
+        }
+        var shown = text
+        if !searchContext.isEmpty { shown += (shown.isEmpty ? "" : "\n") + "[search: " + searchQuery + "]" }
+        for a in attachments { shown += (shown.isEmpty ? "" : "\n") + "[" + a.name + "]" }
+        attachments = []
+        searchContext = ""
+        searchQuery = ""
         input = ""
-        messages.append(ChatMessage(role: "user", text: text))
+        messages.append(ChatMessage(role: "user", text: shown))
         messages.append(ChatMessage(role: "assistant", text: "", streaming: true))
         let index = messages.count - 1
         busy = true
-        task = Task { await self.stream(text: text, index: index) }
+        task = Task { await self.stream(text: payload, index: index) }
+    }
+
+    func tavilySearch() {
+        let key = settings.s.tavilyKey.trimmingCharacters(in: .whitespaces)
+        let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else {
+            info = "Type what to search for first."
+            return
+        }
+        guard !key.isEmpty else {
+            info = "Add a Tavily API key in Settings."
+            return
+        }
+        info = "Searching…"
+        Task {
+            do {
+                let results = try await tavily(query: q, key: key)
+                await MainActor.run {
+                    self.searchContext = results
+                    self.searchQuery = q
+                    self.info = ""
+                }
+            } catch {
+                await MainActor.run { self.info = "Search failed: \(error.localizedDescription)" }
+            }
+        }
+    }
+
+    private func tavily(query: String, key: String) async throws -> String {
+        var req = URLRequest(url: URL(string: "https://api.tavily.com/search")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        let body: [String: Any] = ["query": query, "max_results": 5, "include_answer": true, "api_key": key]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
+            throw NSError(domain: "tavily", code: http.statusCode,
+                          userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
+        }
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        var out = ""
+        if let answer = json["answer"] as? String, !answer.isEmpty {
+            out += "Answer: " + answer + "\n"
+        }
+        if let results = json["results"] as? [[String: Any]] {
+            for r in results {
+                if let title = r["title"] as? String, let content = r["content"] as? String {
+                    out += "- " + title + ": " + content + "\n"
+                }
+            }
+        }
+        return out.isEmpty ? "No results." : out
     }
 
     private func stream(text: String, index: Int) async {
@@ -108,7 +219,7 @@ final class ChatModel: ObservableObject {
                 if Task.isCancelled { break }
                 buffer.append(byte)
                 count += 1
-                if count % 32 == 0 {
+                if count % 16 == 0 {
                     let b = buffer
                     await MainActor.run { self.apply(b, index: index) }
                 }

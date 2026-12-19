@@ -18,12 +18,22 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
 
-      - name: Build smolmaxxing for iOS
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
+      - name: Build the app (IPA)
         run: |
           chmod +x build-ios.sh install-iphone8.sh 2>/dev/null || true
-          ./build-ios.sh
+          ./build-ios.sh app
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmolChat-unsigned-IPA
+          path: bin/SmolChat-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Build the CLI binaries
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: ./build-ios.sh cli
 
       - name: Package
         run: |
@@ -37,11 +47,4 @@ jobs:
         with:
           name: smolmaxxing-iphone8
           path: smolmaxxing-iphone8-unsigned.tar.gz
-          if-no-files-found: error
-
-      - name: Upload IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: SmolChat-unsigned-IPA
-          path: bin/SmolChat-unsigned.ipa
           if-no-files-found: error
