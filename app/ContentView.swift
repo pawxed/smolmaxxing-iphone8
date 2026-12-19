@@ -145,20 +145,6 @@ struct ContentView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    if model.messages.isEmpty {
-                        VStack(spacing: 10) {
-                            Image(systemName: "bubble.left.and.bubble.right")
-                                .font(.system(size: 42))
-                                .foregroundColor(.secondary)
-                            Text("Chat with a local model").font(.headline)
-                            Text("Everything runs on this phone. Text files, web search, calendar and reminders are in the + menu.")
-                                .font(.footnote)
-                                .foregroundColor(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 60)
-                    }
                     ForEach(model.messages) { m in
                         MessageView(message: m).id(m.id)
                     }
@@ -167,9 +153,7 @@ struct ContentView: View {
             }
             .onChange(of: model.messages.last?.text) { _ in
                 if let last = model.messages.last {
-                    withAnimation(.easeOut(duration: 0.15)) {
-                        proxy.scrollTo(last.id, anchor: .bottom)
-                    }
+                    proxy.scrollTo(last.id, anchor: .bottom)
                 }
             }
         }
@@ -193,11 +177,22 @@ struct ContentView: View {
             if !model.info.isEmpty {
                 Text(model.info).font(.caption).foregroundColor(.secondary)
             }
+            if model.speech.listening {
+                HStack(spacing: 6) {
+                    Circle().fill(Color.red).frame(width: 8, height: 8)
+                    Text(model.speech.transcript.isEmpty ? "Listening…" : model.speech.transcript)
+                        .font(.caption)
+                        .lineLimit(2)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+            }
             HStack(alignment: .bottom, spacing: 8) {
                 Button { model.speech.toggle() } label: {
                     Image(systemName: model.speech.listening ? "mic.fill" : "mic")
                 }
                 .buttonStyle(.bordered)
+                .tint(model.speech.listening ? .red : .accentColor)
                 TextField("Message", text: $model.input, axis: .vertical)
                     .lineLimit(1...4)
                     .textFieldStyle(.roundedBorder)
@@ -252,10 +247,7 @@ struct MessageView: View {
                 }
             }
             .padding(10)
-            .background(message.role == "user"
-                        ? AnyShapeStyle(LinearGradient(colors: [Color.accentColor.opacity(0.85), Color.accentColor],
-                                                      startPoint: .topLeading, endPoint: .bottomTrailing))
-                        : AnyShapeStyle(Color(.secondarySystemBackground)))
+            .background(message.role == "user" ? Color.accentColor : Color(.secondarySystemBackground))
             .foregroundColor(message.role == "user" ? .white : .primary)
             .cornerRadius(12)
             if message.role != "user" { Spacer(minLength: 40) }

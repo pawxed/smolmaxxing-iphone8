@@ -20,6 +20,7 @@ final class ChatModel: ObservableObject {
     let settings = SettingsStore()
     let tools = DeviceTools()
     let speech = SpeechInput()
+    let speaker = Speaker()
 
     @Published var messages: [ChatMessage] = []
     @Published var input: String = ""
@@ -33,10 +34,21 @@ final class ChatModel: ObservableObject {
 
     private var task: Task<Void, Never>?
     private var engineStarted = false
+    private var speakNext = false
     private var bag: Set<AnyCancellable> = []
 
     init() {
         speech.onText = { [weak self] t in self?.input = t }
+        // speaking instead of typing: when the mic stops, send what was said and
+        // speak the answer back
+        speech.onStop = { [weak self] in
+            guard let self = self else { return }
+            let t = self.speech.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { return }
+            self.input = t
+            self.speakNext = true
+            self.send()
+        }
         // nested observable objects: redraw the chat when they change
         speech.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
         tools.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &bag)
@@ -252,7 +264,11 @@ final class ChatModel: ObservableObject {
         apply(buffer, index: index)
         if index < messages.count {
             messages[index].streaming = false
+            if speakNext && !messages[index].text.isEmpty {
+                speaker.speak(messages[index].text)
+            }
         }
+        speakNext = false
         busy = false
     }
 }

@@ -91,6 +91,7 @@ final class SpeechInput: ObservableObject {
     @Published var listening = false
     @Published var transcript = ""
     var onText: ((String) -> Void)?
+    var onStop: (() -> Void)?
 
     private let recognizer = SFSpeechRecognizer()
     private let engine = AVAudioEngine()
@@ -145,5 +146,19 @@ final class SpeechInput: ObservableObject {
         task = nil
         try? AVAudioSession.sharedInstance().setActive(false)
         listening = false
+        onStop?()
+    }
+}
+
+final class Speaker {
+    private let synth = AVSpeechSynthesizer()
+
+    func speak(_ text: String) {
+        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+        let u = AVSpeechUtterance(string: text)
+        u.rate = AVSpeechUtteranceDefaultSpeechRate
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        synth.speak(u)
     }
 }
